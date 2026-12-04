@@ -1,0 +1,33 @@
+{
+  "name": "cairn",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local-first task boards that sync through a shared folder. Sandbox spike: merge model and file sync.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/B-Jones-RFD/cairn.git"
+  },
+  "homepage": "https://github.com/B-Jones-RFD/cairn#readme",
+  "bugs": {
+    "url": "https://github.com/B-Jones-RFD/cairn/issues"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "dev": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@b-jones-rfd/func-help": "0.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "fast-check": "^4.11.0",
+    "typescript": "^7.0.2",
+    "vitest": "5.1.2"
+  }
+}

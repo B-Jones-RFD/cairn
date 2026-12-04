@@ -1,0 +1,6 @@
+onlyBuiltDependencies:
+  - esbuild
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@b-jones-rfd/func-help@0.7.0'

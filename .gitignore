@@ -1,0 +1,24 @@
+# deps
+node_modules/
+
+# build and test output
+dist/
+coverage/
+*.tsbuildinfo
+
+# logs
+*.log
+
+# env: ignore every variant, keep a template
+.env
+.env.*
+!.env.example
+
+# misc
+.DS_Store
+
+# Claude Code local state
+.claude/settings.local.json
+
+# feature briefs (repo is public)
+.briefs/
