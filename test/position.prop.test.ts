@@ -20,7 +20,7 @@ describe('keyBetween', () => {
         const k = between(a, b)
         expect(isValidKey(k)).toBe(true)
         expect(a < k && k < b).toBe(true)
-      }),
+      })
     )
   })
 
@@ -31,22 +31,25 @@ describe('keyBetween', () => {
         const before = between(null, a)
         expect(a < after && isValidKey(after)).toBe(true)
         expect(before < a && isValidKey(before)).toBe(true)
-      }),
+      })
     )
     expect(isValidKey(between(null, null))).toBe(true)
   })
 
   it('keeps every key ordered under random inserts', () => {
     fc.assert(
-      fc.property(fc.array(fc.nat(), { minLength: 1, maxLength: 200 }), (picks) => {
-        const keys: string[] = []
-        for (const p of picks) {
-          const i = p % (keys.length + 1)
-          keys.splice(i, 0, between(keys[i - 1] ?? null, keys[i] ?? null))
+      fc.property(
+        fc.array(fc.nat(), { minLength: 1, maxLength: 200 }),
+        (picks) => {
+          const keys: string[] = []
+          for (const p of picks) {
+            const i = p % (keys.length + 1)
+            keys.splice(i, 0, between(keys[i - 1] ?? null, keys[i] ?? null))
+          }
+          expect(keys).toEqual([...keys].sort())
+          expect(new Set(keys).size).toBe(keys.length)
         }
-        expect(keys).toEqual([...keys].sort())
-        expect(new Set(keys).size).toBe(keys.length)
-      }),
+      )
     )
   })
 

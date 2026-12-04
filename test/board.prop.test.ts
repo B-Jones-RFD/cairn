@@ -11,13 +11,19 @@ describe('board fold', () => {
     fc.assert(
       fc.property(
         ops().chain((xs) =>
-          fc.tuple(fc.constant(xs), fc.shuffledSubarray(xs, { minLength: xs.length, maxLength: xs.length })),
+          fc.tuple(
+            fc.constant(xs),
+            fc.shuffledSubarray(xs, {
+              minLength: xs.length,
+              maxLength: xs.length,
+            })
+          )
         ),
         ([xs, shuffled]) => {
           expect(fold(shuffled)).toEqual(fold(xs))
           expect(boardView(fold(shuffled))).toEqual(boardView(fold(xs)))
-        },
-      ),
+        }
+      )
     )
   })
 
@@ -27,8 +33,8 @@ describe('board fold', () => {
         ops().chain((xs) => fc.tuple(fc.constant(xs), fc.subarray(xs))),
         ([xs, again]) => {
           expect(fold([...xs, ...again])).toEqual(fold(xs))
-        },
-      ),
+        }
+      )
     )
   })
 
@@ -38,7 +44,7 @@ describe('board fold', () => {
         const at = xs.length === 0 ? 0 : cut % xs.length
         const batched = applyAll(fold(xs.slice(at)), xs.slice(0, at))
         expect(batched).toEqual(fold(xs))
-      }),
+      })
     )
   })
 
@@ -49,8 +55,8 @@ describe('board fold', () => {
         ([a, b]) => {
           expect(merge(fold(a), fold(b))).toEqual(fold([...a, ...b]))
           expect(merge(fold(a), fold(b))).toEqual(merge(fold(b), fold(a)))
-        },
-      ),
+        }
+      )
     )
   })
 })

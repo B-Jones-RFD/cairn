@@ -27,4 +27,5 @@ export const DeviceId = (value: string): DeviceId => value as DeviceId
 /** A person: their work email, trimmed and lowercased. Shared by all their devices. */
 export type MemberId = Brand<string, 'MemberId'>
 
-export const MemberId = (email: string): MemberId => email.trim().toLowerCase() as MemberId
+export const MemberId = (email: string): MemberId =>
+  email.trim().toLowerCase() as MemberId

@@ -22,6 +22,7 @@ This folder is the first spike: the merge model and file sync, with no UI or Tau
 
 ```sh
 pnpm install
+pnpm format
 pnpm test
 pnpm typecheck
 ```

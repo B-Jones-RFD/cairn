@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { applyAll, emptyBoard } from '../src/domain/board.js'
 import { DeviceId, MemberId } from '../src/domain/ids.js'
 import type { Op } from '../src/domain/ops.js'
-import { completeLines, decodeLines, decodeSnapshot, encodeSnapshot, opLine, parseName } from '../src/sync/files.js'
+import {
+  completeLines,
+  decodeLines,
+  decodeSnapshot,
+  encodeSnapshot,
+  opLine,
+  parseName,
+} from '../src/sync/files.js'
 
 const op: Op = {
   kind: 'BoardCreated',
@@ -33,7 +40,9 @@ describe('segment lines', () => {
   })
 
   it('skips and reports bad lines, keeping the good ones', () => {
-    const lines = completeLines(`${opLine(op)}not json\n{"kind":"Nope"}\n${opLine(op)}`)
+    const lines = completeLines(
+      `${opLine(op)}not json\n{"kind":"Nope"}\n${opLine(op)}`
+    )
     const { ops, errors } = decodeLines('seg-000001.jsonl', lines, 0)
     expect(ops).toEqual([op, op])
     expect(errors.map((e) => [e.line, e.error.kind])).toEqual([
@@ -54,14 +63,23 @@ describe('snapshot files', () => {
       device: DeviceId('dev-a'),
       seq: 3,
       clock: op.at,
-      vector: new Map([[DeviceId('dev-a'), { seq: 4, lines: 0 }], [DeviceId('dev-b'), { seq: 2, lines: 7 }]]),
+      vector: new Map([
+        [DeviceId('dev-a'), { seq: 4, lines: 0 }],
+        [DeviceId('dev-b'), { seq: 2, lines: 7 }],
+      ]),
       state: applyAll(emptyBoard, [op]),
     }
-    expect(decodeSnapshot(encodeSnapshot(snapshot)).getOrElse((e) => { throw new Error(JSON.stringify(e)) })).toEqual(snapshot)
+    expect(
+      decodeSnapshot(encodeSnapshot(snapshot)).getOrElse((e) => {
+        throw new Error(JSON.stringify(e))
+      })
+    ).toEqual(snapshot)
   })
 
   it('refuses other formats and versions', () => {
     expect(decodeSnapshot('{').isLeft()).toBe(true)
-    expect(decodeSnapshot('{"format":"cairn-snapshot","version":2}').isLeft()).toBe(true)
+    expect(
+      decodeSnapshot('{"format":"cairn-snapshot","version":2}').isLeft()
+    ).toBe(true)
   })
 })

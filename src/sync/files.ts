@@ -17,7 +17,18 @@ import { decodeOp, encodeOp } from '../domain/codec.js'
 import type { BoardState } from '../domain/board.js'
 import { encode as encodeHlc, type Hlc } from '../domain/hlc.js'
 import { DeviceId } from '../domain/ids.js'
-import { count, entries, fail, field, hlc, id, object, string, type DecodeError, type Decoder } from '../domain/json.js'
+import {
+  count,
+  entries,
+  fail,
+  field,
+  hlc,
+  id,
+  object,
+  string,
+  type DecodeError,
+  type Decoder,
+} from '../domain/json.js'
 import type { Op } from '../domain/ops.js'
 import { decodeState, encodeState } from '../domain/state-codec.js'
 
@@ -26,15 +37,21 @@ export const DEVICES = 'devices'
 /** The next thing to read from a device: line `lines` (0-based) of segment `seq`. */
 export type Cursor = { readonly seq: number; readonly lines: number }
 
-export const compareCursor = (a: Cursor, b: Cursor): number => a.seq - b.seq || a.lines - b.lines
+export const compareCursor = (a: Cursor, b: Cursor): number =>
+  a.seq - b.seq || a.lines - b.lines
 
 const pad = (seq: number) => String(seq).padStart(6, '0')
 
 export const deviceDir = (device: DeviceId): string => `${DEVICES}/${device}`
-export const segmentPath = (device: DeviceId, seq: number): string => `${deviceDir(device)}/seg-${pad(seq)}.jsonl`
-export const snapshotPath = (device: DeviceId, seq: number): string => `${deviceDir(device)}/snap-${pad(seq)}.json`
+export const segmentPath = (device: DeviceId, seq: number): string =>
+  `${deviceDir(device)}/seg-${pad(seq)}.jsonl`
+export const snapshotPath = (device: DeviceId, seq: number): string =>
+  `${deviceDir(device)}/snap-${pad(seq)}.json`
 
-export type FileName = { readonly type: 'segment' | 'snapshot'; readonly seq: number }
+export type FileName = {
+  readonly type: 'segment' | 'snapshot'
+  readonly seq: number
+}
 
 /** Recognize segment and snapshot names; anything else (temp files, OneDrive leftovers) is ignored. */
 export const parseName = (name: string): FileName | null => {
@@ -68,7 +85,7 @@ export type LineError = {
 export const decodeLines = (
   file: string,
   lines: readonly string[],
-  from: number,
+  from: number
 ): { readonly ops: Op[]; readonly errors: LineError[] } => {
   const ops: Op[] = []
   const errors: LineError[] = []
@@ -79,7 +96,7 @@ export const decodeLines = (
       .bind((json) => decodeOp(json).mapLeft((e): LineError['error'] => e))
       .fold(
         (error) => errors.push({ file, line: i + 1, error }),
-        (op) => ops.push(op),
+        (op) => ops.push(op)
       )
   }
   return { ops, errors }
@@ -110,14 +127,19 @@ export const encodeSnapshot = (snapshot: Snapshot): string =>
 
 const cursor: Decoder<Cursor> = (input, path) =>
   object(input, path).bind((o) =>
-    Either.sequence([field(o, 'seq', count, path), field(o, 'lines', count, path)]).map(
-      ([seq, lines]): Cursor => ({ seq, lines }),
-    ),
+    Either.sequence([
+      field(o, 'seq', count, path),
+      field(o, 'lines', count, path),
+    ]).map(([seq, lines]): Cursor => ({ seq, lines }))
   )
 
 export const decodeSnapshot = (text: string): Either<DecodeError, Snapshot> =>
   Either.tryCatch(() => JSON.parse(text) as unknown)
-    .mapLeft((): DecodeError => ({ kind: 'DecodeError', path: '$', expected: 'JSON' }))
+    .mapLeft((): DecodeError => ({
+      kind: 'DecodeError',
+      path: '$',
+      expected: 'JSON',
+    }))
     .bind((json) => object(json, '$'))
     .bind((o) =>
       field(o, 'format', string).bind((format) =>
@@ -129,6 +151,12 @@ export const decodeSnapshot = (text: string): Either<DecodeError, Snapshot> =>
               field(o, 'clock', hlc),
               field(o, 'vector', entries(id(DeviceId), cursor)),
               decodeState(o['state']),
-            ]).map(([device, seq, clock, vector, state]): Snapshot => ({ device, seq, clock, vector, state })),
-      ),
+            ]).map(([device, seq, clock, vector, state]): Snapshot => ({
+              device,
+              seq,
+              clock,
+              vector,
+              state,
+            }))
+      )
     )

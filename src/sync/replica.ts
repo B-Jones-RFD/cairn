@@ -12,7 +12,13 @@
  */
 
 import { AsyncIO, IO, Reader } from '@b-jones-rfd/func-help'
-import { apply, applyAll, emptyBoard, merge, type BoardState } from '../domain/board.js'
+import {
+  apply,
+  applyAll,
+  emptyBoard,
+  merge,
+  type BoardState,
+} from '../domain/board.js'
 import { receive, zero, type Hlc } from '../domain/hlc.js'
 import { DeviceId, type MemberId } from '../domain/ids.js'
 import { stamp, type Op, type OpBody } from '../domain/ops.js'
@@ -41,7 +47,10 @@ export type SyncLimits = {
   readonly opsPerSnapshot: number
 }
 
-export const defaultLimits: SyncLimits = { segmentBytes: 256 * 1024, opsPerSnapshot: 500 }
+export const defaultLimits: SyncLimits = {
+  segmentBytes: 256 * 1024,
+  opsPerSnapshot: 500,
+}
 
 export type SyncEnv = {
   readonly folder: FolderPort
@@ -85,7 +94,8 @@ export const newReplica = (device: DeviceId, member: MemberId): Replica => ({
 
 const now = (env: SyncEnv): AsyncIO<number> => AsyncIO.fromIO(IO.from(env.now))
 
-const byteLength = (text: string): number => new TextEncoder().encode(text).length
+const byteLength = (text: string): number =>
+  new TextEncoder().encode(text).length
 
 /* --------------------------------------------------------------------------
  * Snapshot and compaction
@@ -104,7 +114,10 @@ export const snapshot = (replica: Replica): Reader<SyncEnv, AsyncIO<Replica>> =>
       device: replica.device,
       seq,
       clock: replica.clock,
-      vector: new Map(replica.cursors).set(replica.device, { seq: seq + 1, lines: 0 }),
+      vector: new Map(replica.cursors).set(replica.device, {
+        seq: seq + 1,
+        lines: 0,
+      }),
       state: replica.board,
     }
     const dir = deviceDir(replica.device)
@@ -113,14 +126,26 @@ export const snapshot = (replica: Replica): Reader<SyncEnv, AsyncIO<Replica>> =>
         const parsed = parseName(name)
         return parsed === null ? [] : [{ name, ...parsed }]
       })
-      const previous = Math.max(0, ...files.filter((f) => f.type === 'snapshot' && f.seq < seq).map((f) => f.seq))
-      const stale = files.filter((f) => (f.type === 'segment' ? f.seq <= previous : f.seq < previous))
-      return AsyncIO.traverse(stale, (f) => env.folder.remove(`${dir}/${f.name}`))
+      const previous = Math.max(
+        0,
+        ...files
+          .filter((f) => f.type === 'snapshot' && f.seq < seq)
+          .map((f) => f.seq)
+      )
+      const stale = files.filter((f) =>
+        f.type === 'segment' ? f.seq <= previous : f.seq < previous
+      )
+      return AsyncIO.traverse(stale, (f) =>
+        env.folder.remove(`${dir}/${f.name}`)
+      )
     })
     return env.folder
       .write(snapshotPath(replica.device, seq), encodeSnapshot(contents))
       .bind(() => compact)
-      .map((): Replica => ({ ...replica, own: { seq: seq + 1, bytes: 0, lines: 0, sinceSnapshot: 0 } }))
+      .map((): Replica => ({
+        ...replica,
+        own: { seq: seq + 1, bytes: 0, lines: 0, sinceSnapshot: 0 },
+      }))
   })
 
 /* --------------------------------------------------------------------------
@@ -128,7 +153,10 @@ export const snapshot = (replica: Replica): Reader<SyncEnv, AsyncIO<Replica>> =>
  * ----------------------------------------------------------------------- */
 
 /** Make a local change: stamp it, append it to this device's log and apply it. */
-export const record = (replica: Replica, body: OpBody): Reader<SyncEnv, AsyncIO<{ replica: Replica; op: Op }>> =>
+export const record = (
+  replica: Replica,
+  body: OpBody
+): Reader<SyncEnv, AsyncIO<{ replica: Replica; op: Op }>> =>
   Reader.asks((env: SyncEnv) =>
     now(env).bind((time) => {
       const [op, clock] = stamp(body, replica.member, time).run(replica.clock)
@@ -151,10 +179,12 @@ export const record = (replica: Replica, body: OpBody): Reader<SyncEnv, AsyncIO<
       return env.folder
         .append(segmentPath(replica.device, seq), line)
         .bind(() =>
-          next.own.sinceSnapshot >= env.limits.opsPerSnapshot ? snapshot(next).run(env) : AsyncIO.of(next),
+          next.own.sinceSnapshot >= env.limits.opsPerSnapshot
+            ? snapshot(next).run(env)
+            : AsyncIO.of(next)
         )
         .map((r) => ({ replica: r, op }))
-    }),
+    })
   )
 
 /* --------------------------------------------------------------------------
@@ -170,7 +200,10 @@ export type DeviceReport = {
   readonly errors: readonly LineError[]
 }
 
-export type SyncReport = { readonly replica: Replica; readonly devices: readonly DeviceReport[] }
+export type SyncReport = {
+  readonly replica: Replica
+  readonly devices: readonly DeviceReport[]
+}
 
 type Pulled = {
   readonly ops: Op[]
@@ -180,7 +213,11 @@ type Pulled = {
   readonly status: 'read' | 'waiting'
 }
 
-const nothing = (cursor: Cursor, status: Pulled['status'], errors: LineError[] = []): Pulled => ({
+const nothing = (
+  cursor: Cursor,
+  status: Pulled['status'],
+  errors: LineError[] = []
+): Pulled => ({
   ops: [],
   errors,
   cursor,
@@ -199,28 +236,45 @@ const nothing = (cursor: Cursor, status: Pulled['status'], errors: LineError[] =
  *   cursor. If it doesn't yet (OneDrive can deliver the deletes before the new
  *   snapshot), report `waiting` and try again next sync.
  */
-const pull = (env: SyncEnv, device: DeviceId, from: Cursor | undefined): AsyncIO<Pulled> =>
+const pull = (
+  env: SyncEnv,
+  device: DeviceId,
+  from: Cursor | undefined
+): AsyncIO<Pulled> =>
   env.folder.list(deviceDir(device)).bind((names) => {
     const files = names.map(parseName).filter((f) => f !== null)
-    const segments = new Set(files.filter((f) => f.type === 'segment').map((f) => f.seq))
-    const latestSnap = Math.max(0, ...files.filter((f) => f.type === 'snapshot').map((f) => f.seq))
+    const segments = new Set(
+      files.filter((f) => f.type === 'segment').map((f) => f.seq)
+    )
+    const latestSnap = Math.max(
+      0,
+      ...files.filter((f) => f.type === 'snapshot').map((f) => f.seq)
+    )
     const firstSeg = segments.size === 0 ? undefined : Math.min(...segments)
 
-    const readSegments = (start: Cursor, snapshot: Snapshot | null): AsyncIO<Pulled> => {
+    const readSegments = (
+      start: Cursor,
+      snapshot: Snapshot | null
+    ): AsyncIO<Pulled> => {
       const seqs: number[] = []
       for (let seq = start.seq; segments.has(seq); seq++) seqs.push(seq)
       return AsyncIO.traverse(seqs, (seq) =>
         env.folder.read(segmentPath(device, seq)).map((content) => {
           const lines = completeLines(content)
           const skip = seq === start.seq ? start.lines : 0
-          return { seq, lines: Math.max(lines.length, skip), ...decodeLines(segmentPath(device, seq), lines, skip) }
-        }),
+          return {
+            seq,
+            lines: Math.max(lines.length, skip),
+            ...decodeLines(segmentPath(device, seq), lines, skip),
+          }
+        })
       ).map((reads): Pulled => {
         const last = reads[reads.length - 1]
         return {
           ops: reads.flatMap((r) => r.ops),
           errors: reads.flatMap((r) => r.errors),
-          cursor: last === undefined ? start : { seq: last.seq, lines: last.lines },
+          cursor:
+            last === undefined ? start : { seq: last.seq, lines: last.lines },
           snapshot,
           status: 'read',
         }
@@ -232,56 +286,87 @@ const pull = (env: SyncEnv, device: DeviceId, from: Cursor | undefined): AsyncIO
       const fallback = cursor ?? { seq: firstSeg ?? 1, lines: 0 }
       return env.folder.read(path).bind((text) =>
         decodeSnapshot(text).fold(
-          (error) => AsyncIO.of(nothing(fallback, 'waiting', [{ file: path, line: 0, error }])),
+          (error) =>
+            AsyncIO.of(
+              nothing(fallback, 'waiting', [{ file: path, line: 0, error }])
+            ),
           (snap) => {
-            const covered = snap.vector.get(device) ?? { seq: snap.seq + 1, lines: 0 }
-            const behind = cursor !== undefined && compareCursor(covered, cursor) <= 0
+            const covered = snap.vector.get(device) ?? {
+              seq: snap.seq + 1,
+              lines: 0,
+            }
+            const behind =
+              cursor !== undefined && compareCursor(covered, cursor) <= 0
             const gap = firstSeg !== undefined && covered.seq < firstSeg
-            return behind || gap ? AsyncIO.of(nothing(fallback, 'waiting')) : readSegments(covered, snap)
-          },
-        ),
+            return behind || gap
+              ? AsyncIO.of(nothing(fallback, 'waiting'))
+              : readSegments(covered, snap)
+          }
+        )
       )
     }
 
     if (from === undefined)
-      return latestSnap > 0 ? loadSnapshot(undefined) : readSegments({ seq: firstSeg ?? 1, lines: 0 }, null)
+      return latestSnap > 0
+        ? loadSnapshot(undefined)
+        : readSegments({ seq: firstSeg ?? 1, lines: 0 }, null)
     if (segments.has(from.seq)) return readSegments(from, null)
     // Nothing past the cursor yet: the device hasn't written more (or it hasn't synced here yet).
-    if (![...segments].some((seq) => seq > from.seq)) return AsyncIO.of(nothing(from, 'read'))
-    return latestSnap > 0 ? loadSnapshot(from) : AsyncIO.of(nothing(from, 'waiting'))
+    if (![...segments].some((seq) => seq > from.seq))
+      return AsyncIO.of(nothing(from, 'read'))
+    return latestSnap > 0
+      ? loadSnapshot(from)
+      : AsyncIO.of(nothing(from, 'waiting'))
   })
 
 /** Fold everything new from every other device into this replica. */
 export const sync = (replica: Replica): Reader<SyncEnv, AsyncIO<SyncReport>> =>
   Reader.asks((env: SyncEnv) =>
     env.folder.list(DEVICES).bind((names) => {
-      const others = names.filter((n) => n !== replica.device).sort().map(DeviceId)
+      const others = names
+        .filter((n) => n !== replica.device)
+        .sort()
+        .map(DeviceId)
       const step = (acc: SyncReport, device: DeviceId): AsyncIO<SyncReport> =>
-        AsyncIO.sequence([pull(env, device, acc.replica.cursors.get(device)), now(env)] as const).map(
-          ([pulled, time]): SyncReport => {
-            const r = acc.replica
-            const fromSnapshot = pulled.snapshot
-            const board = applyAll(fromSnapshot === null ? r.board : merge(r.board, fromSnapshot.state), pulled.ops)
-            const seen = fromSnapshot === null ? pulled.ops.map((o) => o.at) : [fromSnapshot.clock, ...pulled.ops.map((o) => o.at)]
-            const clock = seen.reduce((c, at) => receive(c, at, time), r.clock)
-            return {
-              replica: { ...r, board, clock, cursors: new Map(r.cursors).set(device, pulled.cursor) },
-              devices: [
-                ...acc.devices,
-                {
-                  device,
-                  status: pulled.status,
-                  applied: pulled.ops.length,
-                  loadedSnapshot: fromSnapshot !== null,
-                  errors: pulled.errors,
-                },
-              ],
-            }
-          },
-        )
+        AsyncIO.sequence([
+          pull(env, device, acc.replica.cursors.get(device)),
+          now(env),
+        ] as const).map(([pulled, time]): SyncReport => {
+          const r = acc.replica
+          const fromSnapshot = pulled.snapshot
+          const board = applyAll(
+            fromSnapshot === null
+              ? r.board
+              : merge(r.board, fromSnapshot.state),
+            pulled.ops
+          )
+          const seen =
+            fromSnapshot === null
+              ? pulled.ops.map((o) => o.at)
+              : [fromSnapshot.clock, ...pulled.ops.map((o) => o.at)]
+          const clock = seen.reduce((c, at) => receive(c, at, time), r.clock)
+          return {
+            replica: {
+              ...r,
+              board,
+              clock,
+              cursors: new Map(r.cursors).set(device, pulled.cursor),
+            },
+            devices: [
+              ...acc.devices,
+              {
+                device,
+                status: pulled.status,
+                applied: pulled.ops.length,
+                loadedSnapshot: fromSnapshot !== null,
+                errors: pulled.errors,
+              },
+            ],
+          }
+        })
       return others.reduce(
         (io, device) => io.bind((acc) => step(acc, device)),
-        AsyncIO.of<SyncReport>({ replica, devices: [] }),
+        AsyncIO.of<SyncReport>({ replica, devices: [] })
       )
-    }),
+    })
   )

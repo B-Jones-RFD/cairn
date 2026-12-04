@@ -1,5 +1,12 @@
 import type { AsyncIO, Reader } from '@b-jones-rfd/func-help'
-import { mkdtemp, readdir, rename, rm, appendFile, mkdir } from 'node:fs/promises'
+import {
+  mkdtemp,
+  readdir,
+  rename,
+  rm,
+  appendFile,
+  mkdir,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -19,7 +26,8 @@ import {
   type SyncLimits,
 } from '../src/sync/replica.js'
 
-const run = <A>(r: Reader<SyncEnv, AsyncIO<A>>, env: SyncEnv): Promise<A> => r.run(env).run()
+const run = <A>(r: Reader<SyncEnv, AsyncIO<A>>, env: SyncEnv): Promise<A> =>
+  r.run(env).run()
 
 type Device = { replica: Replica; env: SyncEnv }
 
@@ -32,7 +40,12 @@ afterEach(async () => {
 })
 
 /** A device on the shared folder with its own clock, starting at `start` ms. */
-const device = (id: string, email: string, start = 1_000, limits: SyncLimits = defaultLimits): Device => {
+const device = (
+  id: string,
+  email: string,
+  start = 1_000,
+  limits: SyncLimits = defaultLimits
+): Device => {
   let t = start
   return {
     replica: newReplica(DeviceId(id), MemberId(email)),
@@ -62,19 +75,38 @@ const c1 = CardId('c1')
 const seed = async (d: Device) => {
   await rec(d, { kind: 'BoardCreated', title: 'Team' })
   await rec(d, { kind: 'MemberJoined', member: d.replica.member, name: 'Ann' })
-  await rec(d, { kind: 'ListCreated', list: todo, title: 'To do', position: 'V' })
-  await rec(d, { kind: 'CardCreated', card: c1, list: todo, position: 'V', title: 'First' })
+  await rec(d, {
+    kind: 'ListCreated',
+    list: todo,
+    title: 'To do',
+    position: 'V',
+  })
+  await rec(d, {
+    kind: 'CardCreated',
+    card: c1,
+    list: todo,
+    position: 'V',
+    title: 'First',
+  })
 }
 
 /** Many small edits, to fill segments and trigger snapshots. */
 const churn = async (d: Device, n: number, from = 0) => {
   for (let i = from; i < from + n; i++) {
-    await rec(d, { kind: 'CardCreated', card: CardId(`k${i}`), list: todo, position: `b${String(i).padStart(3, "0")}z`, title: `Card ${i}` })
+    await rec(d, {
+      kind: 'CardCreated',
+      card: CardId(`k${i}`),
+      list: todo,
+      position: `b${String(i).padStart(3, '0')}z`,
+      title: `Card ${i}`,
+    })
   }
 }
 
 const files = async (id: string) =>
-  (await readdir(join(root, 'devices', id))).map(parseName).filter((f) => f !== null)
+  (await readdir(join(root, 'devices', id)))
+    .map(parseName)
+    .filter((f) => f !== null)
 
 describe('sync through a shared folder', () => {
   it('brings a second device up to date, and back', async () => {
@@ -106,7 +138,11 @@ describe('sync through a shared folder', () => {
     await pull(a)
     await pull(b)
     expect(view(a)).toEqual(view(b))
-    expect(view(a).lists[0]?.cards[0]).toMatchObject({ title: 'Bo was later', due: '2027-03-11', description: 'notes' })
+    expect(view(a).lists[0]?.cards[0]).toMatchObject({
+      title: 'Bo was later',
+      due: '2027-03-11',
+      description: 'notes',
+    })
   })
 
   it('stamps new ops after everything a device has seen, even when its clock is behind', async () => {
@@ -114,7 +150,11 @@ describe('sync through a shared folder', () => {
     const behind = device('dev-b', bo, 1_000)
     await seed(ahead)
     await pull(behind)
-    const op = await rec(behind, { kind: 'CardRetitled', card: c1, title: 'Mine' })
+    const op = await rec(behind, {
+      kind: 'CardRetitled',
+      card: c1,
+      title: 'Mine',
+    })
     expect(compare(op.at, ahead.replica.clock)).toBe(1)
     await pull(ahead)
     expect(view(ahead).lists[0]?.cards[0]?.title).toBe('Mine')
@@ -129,7 +169,9 @@ describe('sync through a shared folder', () => {
     await pull(b)
     await churn(a, 10, 6)
     await pull(b)
-    expect((await files('dev-a')).filter((f) => f.type === 'segment').length).toBeGreaterThan(3)
+    expect(
+      (await files('dev-a')).filter((f) => f.type === 'segment').length
+    ).toBeGreaterThan(3)
     expect(view(b)).toEqual(view(a))
   })
 
@@ -168,13 +210,15 @@ describe('sync through a shared folder', () => {
     const away = join(root, 'not-yet-synced')
     await mkdir(away)
     const snapshots = (await readdir(dir)).filter((n) => n.startsWith('snap-'))
-    for (const name of snapshots) await rename(join(dir, name), join(away, name))
+    for (const name of snapshots)
+      await rename(join(dir, name), join(away, name))
 
     const before = b.replica.cursors.get(DeviceId('dev-a'))
     expect((await pull(b))[0]).toMatchObject({ status: 'waiting', applied: 0 })
     expect(b.replica.cursors.get(DeviceId('dev-a'))).toEqual(before)
 
-    for (const name of snapshots) await rename(join(away, name), join(dir, name))
+    for (const name of snapshots)
+      await rename(join(away, name), join(dir, name))
     expect((await pull(b))[0]).toMatchObject({ status: 'read' })
     expect(view(b)).toEqual(view(a))
   })
@@ -182,13 +226,25 @@ describe('sync through a shared folder', () => {
   it('skips corrupt lines, and picks up a half-written line once it is complete', async () => {
     const reader = device('dev-b', bo)
     const by = MemberId(ann)
-    const at = (wall: number) => ({ wall, counter: 0, device: DeviceId('dev-x') })
+    const at = (wall: number) => ({
+      wall,
+      counter: 0,
+      device: DeviceId('dev-x'),
+    })
     const first: Op = { kind: 'BoardCreated', title: 'From X', at: at(1), by }
-    const second: Op = { kind: 'BoardRenamed', title: 'Renamed by X', at: at(2), by }
+    const second: Op = {
+      kind: 'BoardRenamed',
+      title: 'Renamed by X',
+      at: at(2),
+      by,
+    }
     const seg = join(root, 'devices', 'dev-x', 'seg-000001.jsonl')
     await mkdir(join(root, 'devices', 'dev-x'), { recursive: true })
     const half = Math.floor(opLine(second).length / 2)
-    await appendFile(seg, `${opLine(first)}not json\n${opLine(second).slice(0, half)}`)
+    await appendFile(
+      seg,
+      `${opLine(first)}not json\n${opLine(second).slice(0, half)}`
+    )
 
     const report = await pull(reader)
     expect(report[0]).toMatchObject({ applied: 1, status: 'read' })

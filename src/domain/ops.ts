@@ -19,13 +19,38 @@ export type IsoDate = string
 export type OpBody =
   | { readonly kind: 'BoardCreated'; readonly title: string }
   | { readonly kind: 'BoardRenamed'; readonly title: string }
-  | { readonly kind: 'MemberJoined'; readonly member: MemberId; readonly name: string }
-  | { readonly kind: 'MemberRenamed'; readonly member: MemberId; readonly name: string }
+  | {
+      readonly kind: 'MemberJoined'
+      readonly member: MemberId
+      readonly name: string
+    }
+  | {
+      readonly kind: 'MemberRenamed'
+      readonly member: MemberId
+      readonly name: string
+    }
   | { readonly kind: 'MemberLeft'; readonly member: MemberId }
-  | { readonly kind: 'ListCreated'; readonly list: ListId; readonly title: string; readonly position: string }
-  | { readonly kind: 'ListRenamed'; readonly list: ListId; readonly title: string }
-  | { readonly kind: 'ListMoved'; readonly list: ListId; readonly position: string }
-  | { readonly kind: 'ListArchived'; readonly list: ListId; readonly archived: boolean }
+  | {
+      readonly kind: 'ListCreated'
+      readonly list: ListId
+      readonly title: string
+      readonly position: string
+    }
+  | {
+      readonly kind: 'ListRenamed'
+      readonly list: ListId
+      readonly title: string
+    }
+  | {
+      readonly kind: 'ListMoved'
+      readonly list: ListId
+      readonly position: string
+    }
+  | {
+      readonly kind: 'ListArchived'
+      readonly list: ListId
+      readonly archived: boolean
+    }
   | {
       readonly kind: 'CardCreated'
       readonly card: CardId
@@ -33,13 +58,42 @@ export type OpBody =
       readonly position: string
       readonly title: string
     }
-  | { readonly kind: 'CardRetitled'; readonly card: CardId; readonly title: string }
-  | { readonly kind: 'CardDescribed'; readonly card: CardId; readonly description: string }
-  | { readonly kind: 'CardMoved'; readonly card: CardId; readonly list: ListId; readonly position: string }
-  | { readonly kind: 'CardDueSet'; readonly card: CardId; readonly due: IsoDate | null }
-  | { readonly kind: 'CardArchived'; readonly card: CardId; readonly archived: boolean }
-  | { readonly kind: 'CardAssigned'; readonly card: CardId; readonly member: MemberId }
-  | { readonly kind: 'CardUnassigned'; readonly card: CardId; readonly member: MemberId }
+  | {
+      readonly kind: 'CardRetitled'
+      readonly card: CardId
+      readonly title: string
+    }
+  | {
+      readonly kind: 'CardDescribed'
+      readonly card: CardId
+      readonly description: string
+    }
+  | {
+      readonly kind: 'CardMoved'
+      readonly card: CardId
+      readonly list: ListId
+      readonly position: string
+    }
+  | {
+      readonly kind: 'CardDueSet'
+      readonly card: CardId
+      readonly due: IsoDate | null
+    }
+  | {
+      readonly kind: 'CardArchived'
+      readonly card: CardId
+      readonly archived: boolean
+    }
+  | {
+      readonly kind: 'CardAssigned'
+      readonly card: CardId
+      readonly member: MemberId
+    }
+  | {
+      readonly kind: 'CardUnassigned'
+      readonly card: CardId
+      readonly member: MemberId
+    }
 
 /** Who made the change and when. */
 export type OpMeta = { readonly at: Hlc; readonly by: MemberId }
@@ -54,7 +108,11 @@ export type OpKind = OpBody['kind']
  * Stamp a change made locally: advance the device clock to `now` and attach
  * the clock reading and the member making the change.
  */
-export const stamp = (body: OpBody, by: MemberId, now: number): State<Hlc, Op> =>
+export const stamp = (
+  body: OpBody,
+  by: MemberId,
+  now: number
+): State<Hlc, Op> =>
   State.get<Hlc>().bind((clock) => {
     const at = tick(clock, now)
     return State.put(at).map((): Op => ({ ...body, at, by }))

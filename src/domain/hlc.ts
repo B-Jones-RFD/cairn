@@ -65,9 +65,14 @@ export const encode = (clock: Hlc): string =>
     .padStart(COUNTER_WIDTH, '0')}-${clock.device}`
 
 /** Why a string isn't an encoded clock. */
-export type HlcDecodeError = { readonly kind: 'InvalidHlc'; readonly input: string }
+export type HlcDecodeError = {
+  readonly kind: 'InvalidHlc'
+  readonly input: string
+}
 
-const ENCODED = new RegExp(`^(\\d{${WALL_WIDTH}})-([0-9a-z]{${COUNTER_WIDTH}})-(.+)$`)
+const ENCODED = new RegExp(
+  `^(\\d{${WALL_WIDTH}})-([0-9a-z]{${COUNTER_WIDTH}})-(.+)$`
+)
 
 /** Parse the output of {@link encode}. */
 export const decode = (input: string): Either<HlcDecodeError, Hlc> => {

@@ -9,7 +9,7 @@ describe('stamp', () => {
     const [value, state] = stamp(
       { kind: 'CardRetitled', card: CardId('c1'), title: 'Hi' },
       MemberId('ann@example.com'),
-      1000,
+      1000
     ).run(start)
     expect(value.at).toEqual(state)
     expect(compare(state, start)).toBe(1)
@@ -19,7 +19,9 @@ describe('stamp', () => {
   it('gives successive ops in the same millisecond increasing clocks', () => {
     const by = MemberId('ann@example.com')
     const body = { kind: 'BoardRenamed', title: 'x' } as const
-    const two = stamp(body, by, 5).bind((first) => stamp(body, by, 5).map((second) => [first, second] as const))
+    const two = stamp(body, by, 5).bind((first) =>
+      stamp(body, by, 5).map((second) => [first, second] as const)
+    )
     const [first, second] = two.eval(zero(DeviceId('dev-a')))
     expect(compare(second.at, first.at)).toBe(1)
   })

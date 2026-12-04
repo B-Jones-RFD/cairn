@@ -6,12 +6,22 @@
 
 import { AsyncIO } from '@b-jones-rfd/func-help'
 import { randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import {
+  appendFile,
+  mkdir,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { FolderPort } from './folder.port.js'
 
 const isMissing = (error: unknown): boolean =>
-  typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT'
+  typeof error === 'object' &&
+  error !== null &&
+  (error as { code?: unknown }).code === 'ENOENT'
 
 /** A folder port rooted at `root`. */
 export const nodeFolder = (root: string): FolderPort => {
@@ -21,7 +31,9 @@ export const nodeFolder = (root: string): FolderPort => {
       AsyncIO.from(async () => {
         try {
           const items = await readdir(full(dir), { withFileTypes: true })
-          return items.filter((d) => d.isFile() || d.isDirectory()).map((d) => d.name)
+          return items
+            .filter((d) => d.isFile() || d.isDirectory())
+            .map((d) => d.name)
         } catch (error) {
           if (isMissing(error)) return []
           throw error

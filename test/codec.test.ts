@@ -17,8 +17,12 @@ describe('op codec', () => {
       fc.property(op, (o) => {
         const decoded = decodeOp(JSON.parse(JSON.stringify(encodeOp(o))))
         expect(decoded.isRight()).toBe(true)
-        expect(decoded.getOrElse(() => { throw new Error('unreachable') })).toEqual(o)
-      }),
+        expect(
+          decoded.getOrElse(() => {
+            throw new Error('unreachable')
+          })
+        ).toEqual(o)
+      })
     )
   })
 
@@ -36,6 +40,11 @@ describe('op codec', () => {
   ])('rejects %s, naming the field', (_, input, path) => {
     const result = decodeOp(input)
     expect(result.isLeft()).toBe(true)
-    expect(result.fold((e) => e.path, () => '')).toBe(path)
+    expect(
+      result.fold(
+        (e) => e.path,
+        () => ''
+      )
+    ).toBe(path)
   })
 })

@@ -9,14 +9,31 @@ describe('board state codec', () => {
     fc.assert(
       fc.property(ops(), (xs) => {
         const board = applyAll(emptyBoard, xs)
-        const decoded = decodeState(JSON.parse(JSON.stringify(encodeState(board))))
-        expect(decoded.getOrElse((e) => { throw new Error(JSON.stringify(e)) })).toEqual(board)
-      }),
+        const decoded = decodeState(
+          JSON.parse(JSON.stringify(encodeState(board)))
+        )
+        expect(
+          decoded.getOrElse((e) => {
+            throw new Error(JSON.stringify(e))
+          })
+        ).toEqual(board)
+      })
     )
   })
 
   it('rejects a board with a bad register, naming where', () => {
-    const bad = { members: [], lists: [['todo', { title: { value: '', at: '000000000000001-000000-d' } }]], cards: [] }
-    expect(decodeState(bad).fold((e) => e.path, () => '')).toBe('state.lists[0][1].title.value')
+    const bad = {
+      members: [],
+      lists: [
+        ['todo', { title: { value: '', at: '000000000000001-000000-d' } }],
+      ],
+      cards: [],
+    }
+    expect(
+      decodeState(bad).fold(
+        (e) => e.path,
+        () => ''
+      )
+    ).toBe('state.lists[0][1].title.value')
   })
 })

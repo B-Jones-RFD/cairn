@@ -17,8 +17,8 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
    `## Build notes`, don't do it.
 3. Tests come with the code: property tests (fast-check) for anything with algebraic laws, examples for
    specific behaviour, and a sync test against a temp folder for anything touching files.
-4. When done, set the brief's `status` to `built`, list the commands to run (`pnpm test`,
-   `pnpm typecheck`) and stop.
+4. When done, set the brief's `status` to `built`, list the commands to run (`pnpm format`,
+   `pnpm test`, `pnpm typecheck`) and stop.
 
 ## Invariants (don't break these)
 
@@ -42,6 +42,8 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 
 ## Conventions
 
+- Prettier formats everything (`.prettierrc`): no semicolons, single quotes, 2 spaces, ES5 trailing
+  commas. Write code in that style; don't hand-format against it.
 - TypeScript, ESM, strict with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. Imports use
   `.js` extensions.
 - `@b-jones-rfd/func-help` for effects and errors: `Either` for decoding and validation, `State` for

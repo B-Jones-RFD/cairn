@@ -16,19 +16,27 @@
 import { Either } from '@b-jones-rfd/func-help'
 
 /** Digits in ascending code-unit order, so string order is numeric order. */
-export const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+export const DIGITS =
+  '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 const BASE = DIGITS.length
 
 /** Why a key couldn't be made. */
 export type PositionError =
   | { readonly kind: 'InvalidKey'; readonly key: string }
-  | { readonly kind: 'NotOrdered'; readonly before: string; readonly after: string }
+  | {
+      readonly kind: 'NotOrdered'
+      readonly before: string
+      readonly after: string
+    }
 
 /** True when `key` is a usable position key. */
 export const isValidKey = (key: string): boolean =>
-  key.length > 0 && !key.endsWith('0') && [...key].every((c) => DIGITS.includes(c))
+  key.length > 0 &&
+  !key.endsWith('0') &&
+  [...key].every((c) => DIGITS.includes(c))
 
-const digit = (c: string | undefined): number => (c === undefined ? 0 : DIGITS.indexOf(c))
+const digit = (c: string | undefined): number =>
+  c === undefined ? 0 : DIGITS.indexOf(c)
 
 /**
  * A key strictly between `a` and `b`, where `a` is '' for "start" and `b` is
@@ -53,10 +61,12 @@ const midpoint = (a: string, b: string | null): string => {
  */
 export const keyBetween = (
   before: string | null,
-  after: string | null,
+  after: string | null
 ): Either<PositionError, string> => {
-  if (before !== null && !isValidKey(before)) return Either.left({ kind: 'InvalidKey', key: before })
-  if (after !== null && !isValidKey(after)) return Either.left({ kind: 'InvalidKey', key: after })
+  if (before !== null && !isValidKey(before))
+    return Either.left({ kind: 'InvalidKey', key: before })
+  if (after !== null && !isValidKey(after))
+    return Either.left({ kind: 'InvalidKey', key: after })
   if (before !== null && after !== null && before >= after)
     return Either.left({ kind: 'NotOrdered', before, after })
   return Either.right(midpoint(before ?? '', after))

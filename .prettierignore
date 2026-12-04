@@ -1,0 +1,8 @@
+node_modules
+/dist
+/coverage
+pnpm-lock.yaml
+
+# Planning and Claude Code local files
+.briefs/
+.claude/
