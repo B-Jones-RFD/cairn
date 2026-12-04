@@ -11,7 +11,7 @@
  * @module
  */
 
-import { AsyncIO, IO, Reader } from '@b-jones-rfd/func-help'
+import { AsyncIO, Either, IO, Reader } from '@b-jones-rfd/func-help'
 import {
   apply,
   applyAll,
@@ -19,6 +19,7 @@ import {
   merge,
   type BoardState,
 } from '../domain/board.js'
+import { validateOp, type DecodeError } from '../domain/codec.js'
 import { receive, zero, type Hlc } from '../domain/hlc.js'
 import { DeviceId, type MemberId } from '../domain/ids.js'
 import { stamp, type Op, type OpBody } from '../domain/ops.js'
@@ -152,40 +153,77 @@ export const snapshot = (replica: Replica): Reader<SyncEnv, AsyncIO<Replica>> =>
  * Record
  * ----------------------------------------------------------------------- */
 
-/** Make a local change: stamp it, append it to this device's log and apply it. */
+/**
+ * Why `record` refused a change. `InvalidOp`: other devices would reject the
+ * op when reading it (see {@link validateOp}); `error` names the field.
+ */
+export type RecordError = {
+  readonly kind: 'InvalidOp'
+  readonly error: DecodeError
+}
+
+/** What `record` returns: the updated replica and the op it wrote. */
+export type Recorded = { readonly replica: Replica; readonly op: Op }
+
+/**
+ * Make a local change: stamp it, check every reader will accept it, then
+ * append it to this device's log and apply it.
+ *
+ * An invalid op comes back as a `Left` of {@link RecordError} and changes
+ * nothing: the folder isn't touched and the replica, clock included, is as it
+ * was. Folder failures are environmental and reject the `AsyncIO` instead.
+ */
 export const record = (
   replica: Replica,
   body: OpBody
-): Reader<SyncEnv, AsyncIO<{ replica: Replica; op: Op }>> =>
+): Reader<SyncEnv, AsyncIO<Either<RecordError, Recorded>>> =>
   Reader.asks((env: SyncEnv) =>
     now(env).bind((time) => {
       const [op, clock] = stamp(body, replica.member, time).run(replica.clock)
-      const line = opLine(op)
-      const size = byteLength(line)
-      const { own } = replica
-      const roll = own.bytes > 0 && own.bytes + size > env.limits.segmentBytes
-      const seq = roll ? own.seq + 1 : own.seq
-      const next: Replica = {
-        ...replica,
-        clock,
-        board: apply(replica.board, op),
-        own: {
-          seq,
-          bytes: (roll ? 0 : own.bytes) + size,
-          lines: (roll ? 0 : own.lines) + 1,
-          sinceSnapshot: own.sinceSnapshot + 1,
-        },
-      }
-      return env.folder
-        .append(segmentPath(replica.device, seq), line)
-        .bind(() =>
-          next.own.sinceSnapshot >= env.limits.opsPerSnapshot
-            ? snapshot(next).run(env)
-            : AsyncIO.of(next)
-        )
-        .map((r) => ({ replica: r, op }))
+      return validateOp(op).fold(
+        (error) =>
+          AsyncIO.of(
+            Either.left<RecordError, Recorded>({ kind: 'InvalidOp', error })
+          ),
+        () =>
+          write(env, replica, op, clock).map((r) =>
+            Either.right<Recorded, RecordError>({ replica: r, op })
+          )
+      )
     })
   )
+
+/** Append a validated op, apply it and advance the clock; snapshot if due. */
+const write = (
+  env: SyncEnv,
+  replica: Replica,
+  op: Op,
+  clock: Hlc
+): AsyncIO<Replica> => {
+  const line = opLine(op)
+  const size = byteLength(line)
+  const { own } = replica
+  const roll = own.bytes > 0 && own.bytes + size > env.limits.segmentBytes
+  const seq = roll ? own.seq + 1 : own.seq
+  const next: Replica = {
+    ...replica,
+    clock,
+    board: apply(replica.board, op),
+    own: {
+      seq,
+      bytes: (roll ? 0 : own.bytes) + size,
+      lines: (roll ? 0 : own.lines) + 1,
+      sinceSnapshot: own.sinceSnapshot + 1,
+    },
+  }
+  return env.folder
+    .append(segmentPath(replica.device, seq), line)
+    .bind(() =>
+      next.own.sinceSnapshot >= env.limits.opsPerSnapshot
+        ? snapshot(next).run(env)
+        : AsyncIO.of(next)
+    )
+}
 
 /* --------------------------------------------------------------------------
  * Sync

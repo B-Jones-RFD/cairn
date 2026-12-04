@@ -173,3 +173,26 @@ export const decodeOp = (input: unknown): Either<DecodeError, Op> =>
       ([at, by, b]): Op => ({ ...b, at, by })
     )
   )
+
+/**
+ * Check that an op is one every reader will accept, before it is written.
+ *
+ * "Valid" has one definition: the op survives the trip a reader makes
+ * (`encodeOp`, JSON text, `decodeOp`) and comes back unchanged. So a writer
+ * can never be stricter or looser than the devices that read its log. An op
+ * that decodes but comes back different (say a member email with capitals,
+ * which readers lowercase) is rejected too, naming the field that changed.
+ *
+ * Returns the op itself on success.
+ */
+export const validateOp = (op: Op): Either<DecodeError, Op> => {
+  const encoded = encodeOp(op)
+  return decodeOp(JSON.parse(JSON.stringify(encoded))).bind((decoded) => {
+    const back = encodeOp(decoded)
+    const keys = new Set([...Object.keys(encoded), ...Object.keys(back)])
+    for (const key of keys)
+      if (!Object.is(encoded[key], back[key]))
+        return fail<Op>(key, 'a value that reads back unchanged')
+    return Either.right<Op, DecodeError>(op)
+  })
+}

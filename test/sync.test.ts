@@ -6,6 +6,7 @@ import {
   rm,
   appendFile,
   mkdir,
+  readFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,6 +22,7 @@ import {
   newReplica,
   record,
   sync,
+  type RecordError,
   type Replica,
   type SyncEnv,
   type SyncLimits,
@@ -54,7 +56,10 @@ const device = (
 }
 
 const rec = async (d: Device, body: OpBody): Promise<Op> => {
-  const { replica, op } = await run(record(d.replica, body), d.env)
+  const result = await run(record(d.replica, body), d.env)
+  const { replica, op } = result.getOrElse(() => {
+    throw new Error(`record refused ${body.kind}`)
+  })
   d.replica = replica
   return op
 }
@@ -255,5 +260,50 @@ describe('sync through a shared folder', () => {
     const again = await pull(reader)
     expect(again[0]).toMatchObject({ applied: 1, errors: [] })
     expect(view(reader).title).toBe('Renamed by X')
+  })
+
+  it('refuses an op readers would reject, and changes nothing', async () => {
+    const a = device('dev-a', ann)
+    await seed(a)
+    const dir = join(root, 'devices', 'dev-a')
+    const contents = async () =>
+      Promise.all(
+        (await readdir(dir))
+          .sort()
+          .map(async (name) => [name, await readFile(join(dir, name), 'utf8')])
+      )
+    const before = { replica: a.replica, files: await contents() }
+
+    const result = await run(
+      record(a.replica, {
+        kind: 'CardMoved',
+        card: c1,
+        list: todo,
+        position: 'a10',
+      }),
+      a.env
+    )
+    expect(
+      result.fold(
+        (e): RecordError | null => e,
+        () => null
+      )
+    ).toEqual({
+      kind: 'InvalidOp',
+      error: {
+        kind: 'DecodeError',
+        path: 'position',
+        expected: 'position key',
+      },
+    })
+    expect(await contents()).toEqual(before.files)
+    expect(a.replica).toBe(before.replica)
+
+    const op = await rec(a, { kind: 'CardRetitled', card: c1, title: 'Next' })
+    expect(compare(op.at, before.replica.clock)).toBe(1)
+    expect(view(a).lists[0]?.cards[0]?.title).toBe('Next')
+    const b = device('dev-b', bo)
+    await pull(b)
+    expect(view(b)).toEqual(view(a))
   })
 })
