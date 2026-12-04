@@ -4,7 +4,8 @@ Local-first task boards (Trello-style) for Mac and Windows, with no server. A bo
 folder (a shared OneDrive folder today). Each device appends its own operations to its own log files in
 that folder and reads everyone else's; the board is a deterministic fold over all operations.
 
-Status: spike. The domain model and folder sync exist and are tested; there is no UI or Tauri shell yet.
+Status: spike. The domain model and folder sync are tested; a Tauri app (profile, create/join, lists
+and cards, Sync now) runs on top of them.
 
 ## How work arrives
 
@@ -40,6 +41,9 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
   merge, JSON codecs. No I/O.
 - `src/sync` – the folder port, file layout and formats, and the replica (`record`, `snapshot`, `sync`).
 - `src/local` – app-level files in the local data folder: the install's profile and saved replicas.
+- `src/app` – the tea-set program (`program.ts`), its effects over an injected `AppEnv`, and React
+  views. Type-checked by `tsconfig.app.json` (Bundler resolution, DOM, `@/*` alias).
+- `src/tauri` – the Tauri `FolderPort` adapter and the real `AppEnv`. `src-tauri/` is the Rust shell.
 - `test` – unit, property and two-device sync tests.
 
 ## Conventions
