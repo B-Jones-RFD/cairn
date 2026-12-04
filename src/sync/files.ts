@@ -3,6 +3,7 @@
  *
  * ```
  * <board folder>/
+ *   board.json                            the board's id, written once (see board-file.ts)
  *   devices/<deviceId>/seg-000001.jsonl   one encoded op per line, append-only
  *   devices/<deviceId>/snap-000004.json   the whole board as that device saw it
  * ```
@@ -125,7 +126,8 @@ export const encodeSnapshot = (snapshot: Snapshot): string =>
     state: encodeState(snapshot.state),
   })
 
-const cursor: Decoder<Cursor> = (input, path) =>
+/** Decode a {@link Cursor}. */
+export const cursor: Decoder<Cursor> = (input, path) =>
   object(input, path).bind((o) =>
     Either.sequence([
       field(o, 'seq', count, path),

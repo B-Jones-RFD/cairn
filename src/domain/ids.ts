@@ -29,3 +29,9 @@ export type MemberId = Brand<string, 'MemberId'>
 
 export const MemberId = (email: string): MemberId =>
   email.trim().toLowerCase() as MemberId
+
+/**
+ * Where new random ids come from: `crypto.randomUUID` in the app, a counter in
+ * tests. Used for `DeviceId` and `BoardId`.
+ */
+export type IdSource = { readonly newId: () => string }

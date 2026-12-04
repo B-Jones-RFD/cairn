@@ -23,8 +23,9 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 ## Invariants (don't break these)
 
 - **One writer per file.** A file under `devices/<deviceId>/` is only ever written or deleted by that device.
-- **The shared folder holds only op segments and snapshots.** Never put a database or any other
-  mutable shared file there.
+- **`board.json` is written once**, by the device that creates the board, and never changed.
+- **The shared folder holds only op segments, snapshots and the write-once `board.json`.** Never put a
+  database or any other mutable shared file there.
 - **The fold is a join.** `apply` and `merge` must stay commutative, associative and idempotent. Every
   board field is a last-write-wins register ordered by HLC (wall, counter, device). The property tests in
   `test/board.prop.test.ts` guard this; new op kinds and fields must be added to the arbitraries in
@@ -38,6 +39,7 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 - `src/domain` – pure: ids, hybrid logical clock, fractional position keys, ops, the board fold and
   merge, JSON codecs. No I/O.
 - `src/sync` – the folder port, file layout and formats, and the replica (`record`, `snapshot`, `sync`).
+- `src/local` – app-level files in the local data folder: the install's profile and saved replicas.
 - `test` – unit, property and two-device sync tests.
 
 ## Conventions

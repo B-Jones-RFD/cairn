@@ -5,8 +5,10 @@
  * Effects are `AsyncIO`s built inside a `Reader` over {@link SyncEnv}, so the
  * folder, the clock and the limits are injected and tests can swap them.
  *
- * The replica itself (clock, board, cursors) would live in the app's local
- * store; the spike keeps it in memory.
+ * The replica itself (clock, board, cursors) is saved in the app's local data
+ * folder (see `src/local/replica-store.ts`). Write order: append to the shared
+ * folder first, then save locally; on start, {@link recover} repairs whatever
+ * a crash between the two left behind.
  *
  * @module
  */
@@ -21,7 +23,7 @@ import {
 } from '../domain/board.js'
 import { validateOp, type DecodeError } from '../domain/codec.js'
 import { receive, zero, type Hlc } from '../domain/hlc.js'
-import { DeviceId, type MemberId } from '../domain/ids.js'
+import { DeviceId, type BoardId, type MemberId } from '../domain/ids.js'
 import { stamp, type Op, type OpBody } from '../domain/ops.js'
 import {
   DEVICES,
@@ -69,6 +71,7 @@ export type OwnLog = {
 }
 
 export type Replica = {
+  readonly boardId: BoardId
   readonly device: DeviceId
   readonly member: MemberId
   readonly clock: Hlc
@@ -79,12 +82,15 @@ export type Replica = {
 }
 
 /**
- * A device joining a board for the first time.
- *
- * @TODO: Load and save the replica (clock, board, cursors, own log position)
- * in the app's local store, so a restart resumes instead of starting a new log.
+ * A device joining a board for the first time. After that, load the saved
+ * replica and {@link recover} it instead, so a restart resumes its own log.
  */
-export const newReplica = (device: DeviceId, member: MemberId): Replica => ({
+export const newReplica = (
+  boardId: BoardId,
+  device: DeviceId,
+  member: MemberId
+): Replica => ({
+  boardId,
   device,
   member,
   clock: zero(device),
@@ -224,6 +230,137 @@ const write = (
         : AsyncIO.of(next)
     )
 }
+
+/* --------------------------------------------------------------------------
+ * Recover
+ * ----------------------------------------------------------------------- */
+
+/**
+ * What `recover` returns. `recovered` counts ops in this device's segments
+ * past the saved position (ops the local save may not have reflected);
+ * `errors` are lines or a snapshot that couldn't be read, skipped.
+ */
+export type Recovery = {
+  readonly replica: Replica
+  readonly recovered: number
+  readonly errors: readonly LineError[]
+}
+
+/**
+ * Repair a loaded replica from this device's own files in the shared folder,
+ * which are the source of truth for its log position. A crash can leave the
+ * folder ahead of the local save (an op appended but not saved, a snapshot
+ * written but not saved) or leave a half-written last line.
+ *
+ * 1. Re-read this device's segments from the saved `own.seq` (or the oldest
+ *    present, if that one is gone) through the newest, apply every op and move
+ *    the clock past each one, so no clock reading is ever reused. Re-applying
+ *    ops the board already has is safe: `apply` is idempotent. If this
+ *    device's newest snapshot reaches the saved position, its board is merged
+ *    in too, in case the segments it covers were already compacted away.
+ * 2. Set `own` from the files: after the newest snapshot if no segment
+ *    follows it, otherwise at the end of the newest segment, or at a new
+ *    segment if the newest one ends in a partial line (so the next `record`
+ *    never extends it into a corrupt one).
+ */
+export const recover = (replica: Replica): Reader<SyncEnv, AsyncIO<Recovery>> =>
+  Reader.asks((env: SyncEnv) => {
+    const { device } = replica
+    const saved = replica.own
+    return env.folder.list(deviceDir(device)).bind((names) => {
+      const files = names.map(parseName).filter((f) => f !== null)
+      const segments = files
+        .filter((f) => f.type === 'segment')
+        .map((f) => f.seq)
+        .sort((a, b) => a - b)
+      const newestSeg = segments[segments.length - 1] ?? 0
+      const newestSnap = Math.max(
+        0,
+        ...files.filter((f) => f.type === 'snapshot').map((f) => f.seq)
+      )
+      const start = segments.includes(saved.seq)
+        ? saved.seq
+        : (segments[0] ?? saved.seq)
+      // Segments past the snapshot are read even if older than `start`, to count `sinceSnapshot`.
+      const toRead = segments.filter((seq) => seq >= start || seq > newestSnap)
+
+      type OwnSnapshot = { snapshot: Snapshot | null; errors: LineError[] }
+      const ownSnapshot: AsyncIO<OwnSnapshot> =
+        newestSnap > 0 && newestSnap >= saved.seq
+          ? env.folder.read(snapshotPath(device, newestSnap)).map((text) =>
+              decodeSnapshot(text).fold(
+                (error): OwnSnapshot => ({
+                  snapshot: null,
+                  errors: [
+                    { file: snapshotPath(device, newestSnap), line: 0, error },
+                  ],
+                }),
+                (snapshot): OwnSnapshot => ({ snapshot, errors: [] })
+              )
+            )
+          : AsyncIO.of<OwnSnapshot>({ snapshot: null, errors: [] })
+
+      const reads = AsyncIO.traverse(toRead, (seq) =>
+        env.folder.read(segmentPath(device, seq)).map((content) => {
+          const file = segmentPath(device, seq)
+          const lines = completeLines(content)
+          const { ops, errors } = decodeLines(file, lines, 0)
+          const fresh =
+            seq > saved.seq
+              ? ops.length
+              : seq === saved.seq
+                ? decodeLines(file, lines, saved.lines).ops.length
+                : 0
+          return { seq, content, lines: lines.length, ops, errors, fresh }
+        })
+      )
+
+      return AsyncIO.sequence([ownSnapshot, reads, now(env)] as const).map(
+        ([snap, segs, time]): Recovery => {
+          let board =
+            snap.snapshot === null
+              ? replica.board
+              : merge(replica.board, snap.snapshot.state)
+          let clock =
+            snap.snapshot === null
+              ? replica.clock
+              : receive(replica.clock, snap.snapshot.clock, time)
+          let recovered = 0
+          let sinceSnapshot = 0
+          for (const seg of segs) {
+            for (const op of seg.ops) {
+              board = apply(board, op)
+              clock = receive(clock, op.at, time)
+            }
+            if (seg.seq > newestSnap) sinceSnapshot += seg.ops.length
+            recovered += seg.fresh
+          }
+          const last = segs[segs.length - 1]
+          const own: OwnLog =
+            newestSeg <= newestSnap || last === undefined
+              ? {
+                  seq: newestSnap + 1,
+                  bytes: 0,
+                  lines: 0,
+                  sinceSnapshot,
+                }
+              : last.content.length > 0 && !last.content.endsWith('\n')
+                ? { seq: last.seq + 1, bytes: 0, lines: 0, sinceSnapshot }
+                : {
+                    seq: last.seq,
+                    bytes: byteLength(last.content),
+                    lines: last.lines,
+                    sinceSnapshot,
+                  }
+          return {
+            replica: { ...replica, board, clock, own },
+            recovered,
+            errors: [...snap.errors, ...segs.flatMap((s) => s.errors)],
+          }
+        }
+      )
+    })
+  })
 
 /* --------------------------------------------------------------------------
  * Sync

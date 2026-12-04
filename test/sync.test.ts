@@ -13,7 +13,13 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { boardView } from '../src/domain/board.js'
 import { compare } from '../src/domain/hlc.js'
-import { CardId, DeviceId, ListId, MemberId } from '../src/domain/ids.js'
+import {
+  BoardId,
+  CardId,
+  DeviceId,
+  ListId,
+  MemberId,
+} from '../src/domain/ids.js'
 import type { Op, OpBody } from '../src/domain/ops.js'
 import { opLine, parseName } from '../src/sync/files.js'
 import { nodeFolder } from '../src/sync/node-folder.js'
@@ -50,7 +56,7 @@ const device = (
 ): Device => {
   let t = start
   return {
-    replica: newReplica(DeviceId(id), MemberId(email)),
+    replica: newReplica(BoardId('board-1'), DeviceId(id), MemberId(email)),
     env: { folder: nodeFolder(root), now: () => ++t, limits },
   }
 }

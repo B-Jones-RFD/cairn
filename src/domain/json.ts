@@ -130,6 +130,13 @@ export const entries =
         : fail(p, '[key, value] pair')
     )(input, path).map((pairs) => new Map(pairs))
 
+/** Parse JSON text. Anything that isn't JSON is a `DecodeError` at `$`. */
+export const parseJson = (text: string): Either<DecodeError, unknown> =>
+  Either.tryCatch(
+    () => JSON.parse(text) as unknown,
+    (): DecodeError => ({ kind: 'DecodeError', path: '$', expected: 'JSON' })
+  )
+
 /** Decode `obj[key]`. */
 export const field = <T>(
   obj: Obj,
