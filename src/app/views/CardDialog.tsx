@@ -13,9 +13,9 @@ import {
 import { Input } from '@/app/components/ui/input'
 import { Label } from '@/app/components/ui/label'
 import type { Msg } from '@/app/program'
+import { DueLabel } from '@/app/views/DueDate'
 import { SavedText } from '@/app/views/SavedText'
 import {
-  isOverdue,
   visibleLists,
   type BoardData,
   type Card,
@@ -138,11 +138,7 @@ export function CardDialog({
           <div className='flex flex-col gap-1.5'>
             <Label htmlFor='card-due'>
               Due date
-              {isOverdue(card, today) ? (
-                <span className='text-xs font-normal text-destructive'>
-                  Overdue
-                </span>
-              ) : null}
+              <DueLabel card={card} today={today} />
             </Label>
             <div className='flex gap-1'>
               <Input

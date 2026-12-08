@@ -315,6 +315,138 @@ export const archivedCards = (data: BoardData): readonly CardGroup[] =>
 export const isOverdue = (card: Card, today: string): boolean =>
   card.due !== null && card.due < today && !card.archived
 
+/** Days from 1970-01-01 to the proleptic Gregorian date `y-m-d` (`m` from 1). */
+const daysFromCivil = (y: number, m: number, d: number): number => {
+  const year = m <= 2 ? y - 1 : y
+  const era = Math.floor(year / 400)
+  const yoe = year - era * 400
+  const doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy
+  return era * 146097 + doe - 719468
+}
+
+/** The proleptic Gregorian date `days` days after 1970-01-01. */
+const civilFromDays = (days: number): [number, number, number] => {
+  const z = days + 719468
+  const era = Math.floor(z / 146097)
+  const doe = z - era * 146097
+  const yoe = Math.floor(
+    (doe -
+      Math.floor(doe / 1460) +
+      Math.floor(doe / 36524) -
+      Math.floor(doe / 146096)) /
+      365
+  )
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+  const mp = Math.floor((5 * doy + 2) / 153)
+  const d = doy - Math.floor((153 * mp + 2) / 5) + 1
+  const m = mp < 10 ? mp + 3 : mp - 9
+  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d]
+}
+
+const pad = (n: number, width: number): string => String(n).padStart(width, '0')
+
+/**
+ * The calendar date `days` days after `date` (before it when negative), both
+ * `YYYY-MM-DD`: `addDays('2026-12-31', 1)` is `'2027-01-01'`. Pure calendar
+ * arithmetic, so time zones and daylight saving can't shift it.
+ */
+export const addDays = (date: string, days: number): string => {
+  const [y = 1970, m = 1, d = 1] = date.split('-').map(Number)
+  const [year, month, day] = civilFromDays(daysFromCivil(y, m, d) + days)
+  return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`
+}
+
+/**
+ * Where a card's due date stands against today: `overdue` before today,
+ * `due-soon` today or tomorrow, `later` after that, and `none` with no due
+ * date or when archived.
+ */
+export type DueStatus = 'overdue' | 'due-soon' | 'later' | 'none'
+
+/** The {@link DueStatus} of `card` on `today` (a local `YYYY-MM-DD` date). */
+export const dueStatus = (card: Card, today: string): DueStatus => {
+  if (card.due === null || card.archived) return 'none'
+  if (card.due < today) return 'overdue'
+  return card.due <= addDays(today, 1) ? 'due-soon' : 'later'
+}
+
+/** A card assigned to someone, with the board and list it is on. */
+export type AssignedCard = {
+  readonly board: Board
+  readonly list: CardList
+  readonly card: Card
+}
+
+/**
+ * The cards on `data`'s board assigned to `user` (by `userId`) that are
+ * shown: the board, the card and its list all unarchived. In no particular
+ * order; {@link groupByDue} sorts them. The store's `myCards` is this over
+ * every board.
+ */
+export const assignedCards = (
+  data: BoardData,
+  user: Member
+): readonly AssignedCard[] => {
+  if (data.board.archived) return []
+  const open = new Map(
+    data.lists.filter((l) => !l.archived).map((l) => [l.id, l] as const)
+  )
+  return data.cards.flatMap((card) => {
+    const list = open.get(card.listId)
+    return list === undefined ||
+      card.archived ||
+      !card.assignees.some((m) => m.userId === user.userId)
+      ? []
+      : [{ board: data.board, list, card }]
+  })
+}
+
+/** One group of the My cards screen: the cards with one {@link DueStatus}. */
+export type DueGroup = {
+  readonly status: DueStatus
+  readonly cards: readonly AssignedCard[]
+}
+
+const DUE_ORDER: readonly DueStatus[] = ['overdue', 'due-soon', 'later', 'none']
+
+const byDueThenPlace = (a: AssignedCard, b: AssignedCard): number => {
+  const dueA = a.card.due ?? ''
+  const dueB = b.card.due ?? ''
+  if (dueA !== dueB) return dueA < dueB ? -1 : 1
+  const title = a.board.title.localeCompare(b.board.title)
+  if (title !== 0) return title
+  if (a.board.id !== b.board.id) return a.board.id - b.board.id
+  const list = byPosition(a.list, b.list)
+  return list !== 0 ? list : byPosition(a.card, b.card)
+}
+
+/**
+ * `cards` in groups by {@link dueStatus} on `today`: overdue, due soon, later,
+ * then no due date (`none`), leaving out empty groups. Within a group: due
+ * date, then board title, then list position, then card position.
+ */
+export const groupByDue = (
+  cards: readonly AssignedCard[],
+  today: string
+): readonly DueGroup[] =>
+  DUE_ORDER.flatMap((status) => {
+    const group = cards
+      .filter((c) => dueStatus(c.card, today) === status)
+      .sort(byDueThenPlace)
+    return group.length === 0 ? [] : [{ status, cards: group }]
+  })
+
+/** How many of `cards` are overdue or due soon on `today`: the board list's "n due". */
+export const dueCount = (
+  cards: readonly AssignedCard[],
+  today: string
+): number =>
+  cards.filter((c) => {
+    const status = dueStatus(c.card, today)
+    return status === 'overdue' || status === 'due-soon'
+  }).length
+
 /**
  * How many of the board's cards have `member` assigned, archived ones
  * included: how many removing them from the board unassigns.

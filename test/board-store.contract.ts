@@ -21,7 +21,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Board, CardList } from '../src/domain/board.js'
+import type { Board, CardList, Member } from '../src/domain/board.js'
 import { BoardId, CardId, ListId } from '../src/domain/ids.js'
 import type {
   BoardChanges,
@@ -673,6 +673,100 @@ export const boardStoreContract = (
         expect(await right(store.loadBoard(other.board.id))).toEqual(
           otherBefore
         )
+      })
+    })
+
+    describe('myCards', () => {
+      it('returns exactly the current user’s unarchived cards in unarchived lists on unarchived boards, with their board and list', async () => {
+        const me = await right(store.currentUser())
+        const bo = (await right(store.siteUsers())).find(
+          (u) => u.userId !== me.userId
+        )
+        if (bo === undefined)
+          throw new Error(
+            'the contract needs a site user besides the current one'
+          )
+
+        /** A board with members `me` and Bo, and an open list. */
+        const shared = async (title: string) => {
+          const board = await right(store.createBoard({ title }))
+          await right(store.updateBoard(board.id, { members: [me, bo] }))
+          const list = await right(
+            store.createList({
+              boardId: board.id,
+              title: 'To do',
+              position: 'V',
+            })
+          )
+          return { board, list }
+        }
+        const card = async (
+          where: { board: Board; list: CardList },
+          title: string,
+          assignees: readonly Member[]
+        ) => {
+          const created = await right(
+            store.createCard({
+              boardId: where.board.id,
+              listId: where.list.id,
+              title,
+              position: 'V',
+            })
+          )
+          return right(store.updateCard(created.id, { assignees }))
+        }
+
+        const a = await shared('A')
+        const mine = await card(a, 'Mine', [me])
+        const both = await card(a, 'Both', [bo, me])
+        await card(a, 'Bo only', [bo])
+        await card(a, 'Nobody', [])
+        const archived = await card(a, 'Archived', [me])
+        await right(store.updateCard(archived.id, { archived: true }))
+        const shut = {
+          board: a.board,
+          list: await right(
+            store.createList({
+              boardId: a.board.id,
+              title: 'Shut',
+              position: 'k',
+            })
+          ),
+        }
+        await card(shut, 'In a shut list', [me])
+        await right(store.updateList(shut.list.id, { archived: true }))
+
+        const b = await shared('B')
+        const elsewhere = await card(b, 'Elsewhere', [me])
+
+        const c = await shared('C')
+        await card(c, 'On an archived board', [me])
+        await right(store.updateBoard(c.board.id, { archived: true }))
+
+        const expected = async (cardId: number) => {
+          const loaded = await right(
+            store.loadBoard(cardId === elsewhere.id ? b.board.id : a.board.id)
+          )
+          const found = loaded.cards.find((x) => x.id === cardId)!
+          return {
+            board: loaded.board,
+            list: loaded.lists.find((l) => l.id === found.listId)!,
+            card: found,
+          }
+        }
+        const got = [...(await right(store.myCards()))].sort(
+          (x, y) => x.card.id - y.card.id
+        )
+        expect(got).toEqual([
+          await expected(mine.id),
+          await expected(both.id),
+          await expected(elsewhere.id),
+        ])
+      })
+
+      it('returns nothing when nothing is assigned to the current user', async () => {
+        await boardWithList()
+        expect(await right(store.myCards())).toEqual([])
       })
     })
 

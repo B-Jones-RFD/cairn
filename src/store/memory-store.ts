@@ -19,12 +19,13 @@
  */
 
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
-import type {
-  Board,
-  BoardData,
-  Card,
-  CardList,
-  Member,
+import {
+  assignedCards,
+  type Board,
+  type BoardData,
+  type Card,
+  type CardList,
+  type Member,
 } from '../domain/board.js'
 import { BoardId, CardId, ListId } from '../domain/ids.js'
 import type {
@@ -139,6 +140,13 @@ export const memoryStore = ({
         : invalid<CardList>(`list ${listId} is not on board ${boardId}`)
     )
 
+  /** Board `b` with all its lists and cards. */
+  const dataOf = (b: Board): BoardData => ({
+    board: b,
+    lists: [...lists.values()].filter((l) => l.boardId === b.id),
+    cards: [...cards.values()].filter((c) => c.boardId === b.id),
+  })
+
   return {
     currentUser: () => defer(() => ok(user)),
 
@@ -147,13 +155,11 @@ export const memoryStore = ({
     listBoards: () =>
       defer(() => ok([...boards.values()].sort((a, b) => a.id - b.id))),
 
-    loadBoard: (id) =>
+    loadBoard: (id) => defer(() => board(id).map(dataOf)),
+
+    myCards: () =>
       defer(() =>
-        board(id).map((b): BoardData => ({
-          board: b,
-          lists: [...lists.values()].filter((l) => l.boardId === id),
-          cards: [...cards.values()].filter((c) => c.boardId === id),
-        }))
+        ok([...boards.values()].flatMap((b) => assignedCards(dataOf(b), user)))
       ),
 
     createBoard: ({ title, description = '' }) =>

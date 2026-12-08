@@ -67,12 +67,13 @@ const step = async <A>(io: StoreResult<A>): Promise<A> =>
   )
 
 /**
- * Fill `store` with sample boards: one with lists, cards (overdue, due later,
- * assigned, archived) and a second member, plus an archived list; an empty
- * board; and an archived board that the board list keeps under **Archived
- * boards**.
+ * Fill `store` with sample boards: one with lists, cards (overdue, due today,
+ * due later, assigned, archived) and a second member, plus an archived list;
+ * an empty board; a board with one card assigned to you and no due date; and
+ * an archived board that the board list keeps under **Archived boards**.
+ * `today` (`YYYY-MM-DD`) dates the due-today card, so it is always due soon.
  */
-export const seed = (store: BoardStore): StoreResult<void> =>
+export const seed = (store: BoardStore, today: string): StoreResult<void> =>
   AsyncIO.from(async (): Promise<Either<StoreError, void>> => {
     try {
       const launch = await step(
@@ -116,7 +117,9 @@ export const seed = (store: BoardStore): StoreResult<void> =>
         'Book the launch room',
         'k'
       )
-      await step(store.updateCard(room.id, { due: '2099-04-01' }))
+      await step(
+        store.updateCard(room.id, { assignees: [devUser], due: '2099-04-01' })
+      )
       const help = await addCard(
         launch.id,
         doing.id,
@@ -124,12 +127,31 @@ export const seed = (store: BoardStore): StoreResult<void> =>
         'V'
       )
       await step(store.updateCard(help.id, { assignees: [bo] }))
+      const caterer = await addCard(
+        launch.id,
+        doing.id,
+        'Confirm the caterer',
+        'n'
+      )
+      await step(
+        store.updateCard(caterer.id, { assignees: [devUser], due: today })
+      )
       const swag = await addCard(launch.id, doing.id, 'Order stickers', 'k')
       await step(store.updateCard(swag.id, { archived: true }))
       await addCard(launch.id, parked.id, 'Launch video', 'V')
       await step(store.updateList(parked.id, { archived: true }))
 
       await step(store.createBoard({ title: 'Team admin' }))
+
+      const office = await step(store.createBoard({ title: 'Office move' }))
+      const officeTodo = await addList(office.id, 'To do', 'V')
+      const licence = await addCard(
+        office.id,
+        officeTodo.id,
+        'Renew the design tool licence',
+        'V'
+      )
+      await step(store.updateCard(licence.id, { assignees: [devUser] }))
 
       const old = await step(store.createBoard({ title: 'Winter planning' }))
       await step(store.updateBoard(old.id, { archived: true }))

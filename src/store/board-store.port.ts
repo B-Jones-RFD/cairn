@@ -18,6 +18,7 @@
 
 import type { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import type {
+  AssignedCard,
   Board,
   BoardChanges,
   BoardData,
@@ -136,6 +137,13 @@ export type BoardStore = {
   readonly siteUsers: () => StoreResult<readonly Member[]>
   /** Every board, archived ones included. */
   readonly listBoards: () => StoreResult<readonly Board[]>
+  /**
+   * The cards assigned to the current user (by `userId`) that are shown:
+   * not archived, in a list that isn't archived, on a board that isn't
+   * archived, each with its board and list. In no particular order. Not a
+   * snapshot: each board is read on its own.
+   */
+  readonly myCards: () => StoreResult<readonly AssignedCard[]>
   /** A board with all its lists and cards, archived ones included. */
   readonly loadBoard: (id: BoardId) => StoreResult<BoardData>
   /** Create a board. The current user becomes its first member. */

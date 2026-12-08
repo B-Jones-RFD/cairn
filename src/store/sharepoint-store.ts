@@ -26,6 +26,12 @@
  *   write then fails, the people are unassigned but still members, which
  *   breaks no rule. Not atomic: a failed part fails the call.
  * - Reads page through `odata.nextLink`, 5000 items at a time.
+ * - `myCards` lists the boards, then reads each unarchived board's lists and
+ *   cards with the same indexed `CairnBoard eq <id>` queries as `loadBoard`,
+ *   {@link MY_CARDS_BOARDS_AT_ONCE} boards at a time, and filters in the
+ *   browser. It never filters on assignees: a multi-person field can't be
+ *   indexed, so that query would fail once the cards list passes the 5,000-item
+ *   list view threshold.
  * - `siteUsers` reads `_api/web/siteusers` (users only, hidden ones left out)
  *   in one request of up to 5000.
  * - `changesSince` looks 5 seconds behind the cursor ({@link OVERLAP_MS}), so
@@ -39,12 +45,14 @@
  */
 
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
-import type {
-  Board,
-  BoardData,
-  Card,
-  CardList,
-  Member,
+import {
+  assignedCards,
+  type AssignedCard,
+  type Board,
+  type BoardData,
+  type Card,
+  type CardList,
+  type Member,
 } from '../domain/board.js'
 import { BoardId, CardId, ListId, MemberId } from '../domain/ids.js'
 import {
@@ -119,6 +127,12 @@ export type OpenError =
  * after a later-stamped one.
  */
 export const OVERLAP_MS = 5000
+
+/**
+ * How many boards `myCards` reads at once. Each board is two indexed queries
+ * (its lists and its cards), so this caps the requests in flight at twice it.
+ */
+export const MY_CARDS_BOARDS_AT_ONCE = 4
 
 /** The most items SharePoint returns in one page. */
 const PAGE_SIZE = 5000
@@ -779,6 +793,42 @@ const sharePointStore = (client: SpClient): BoardStore => {
       ),
 
     listBoards: () => guard(() => readAll('boards', boardDecoder)),
+
+    myCards: () =>
+      guard(async () => {
+        const user = await currentUser()
+        const open = (await readAll('boards', boardDecoder)).filter(
+          (b) => !b.archived
+        )
+        const found: AssignedCard[][] = open.map(() => [])
+        let next = 0
+        let failed = false
+        // A few workers, each taking the next board until none are left or
+        // one has failed (the call fails with the first error).
+        const worker = async (): Promise<void> => {
+          while (!failed && next < open.length) {
+            const i = next++
+            const board = open[i]
+            if (board === undefined) return
+            try {
+              const filter = onBoard(board.id)
+              const lists = await readAll('lists', listDecoder, filter)
+              const cards = await readAll('cards', cardDecoder, filter)
+              found[i] = [...assignedCards({ board, lists, cards }, user)]
+            } catch (error) {
+              failed = true
+              throw error
+            }
+          }
+        }
+        await Promise.all(
+          Array.from(
+            { length: Math.min(MY_CARDS_BOARDS_AT_ONCE, open.length) },
+            worker
+          )
+        )
+        return found.flat()
+      }),
 
     loadBoard: (boardId) =>
       guard(async (): Promise<BoardData> => {

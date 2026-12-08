@@ -87,7 +87,9 @@ export function BoardView({
         <Button
           variant='ghost'
           size='icon'
-          aria-label='Back to boards'
+          aria-label={
+            model.back === 'mine' ? 'Back to my cards' : 'Back to boards'
+          }
           disabled={busy || saving}
           onClick={() => dispatch({ kind: 'BackRequested' })}
         >

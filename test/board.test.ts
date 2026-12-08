@@ -1,8 +1,14 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
+  addDays,
   applyChanges,
   archivedCards,
+  assignedCards,
+  dueCount,
+  dueStatus,
+  groupByDue,
+  type AssignedCard,
   assignedCount,
   archivedLists,
   cardsInList,
@@ -238,6 +244,191 @@ describe('isOverdue', () => {
   it('is never overdue with no due date or when archived', () => {
     expect(isOverdue(due(null), '2026-12-08')).toBe(false)
     expect(isOverdue(due('2026-01-01', true), '2026-12-08')).toBe(false)
+  })
+})
+
+describe('addDays', () => {
+  it('crosses month and year ends', () => {
+    expect(addDays('2026-12-08', 1)).toBe('2026-12-09')
+    expect(addDays('2026-04-30', 1)).toBe('2026-05-01')
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01')
+    expect(addDays('2027-01-01', -1)).toBe('2026-12-31')
+    expect(addDays('2026-03-01', -1)).toBe('2026-02-28')
+  })
+
+  it('knows leap days, century rules included', () => {
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29')
+    expect(addDays('2028-02-29', 1)).toBe('2028-03-01')
+    expect(addDays('2100-02-28', 1)).toBe('2100-03-01')
+    expect(addDays('2000-02-28', 1)).toBe('2000-02-29')
+    expect(addDays('2024-03-01', -1)).toBe('2024-02-29')
+  })
+
+  it('keeps four-digit years below 1000', () => {
+    expect(addDays('0099-12-31', 1)).toBe('0100-01-01')
+  })
+
+  /**
+   * A date from year 2 to 9997, as `YYYY-MM-DD`: 400 days either way stays
+   * within four-digit years, where `toISOString` writes the same form.
+   */
+  const date = fc
+    .date({
+      min: new Date('0002-02-01T00:00:00Z'),
+      max: new Date('9997-01-01T00:00:00Z'),
+      noInvalidDate: true,
+    })
+    .map((d) => d.toISOString().slice(0, 10))
+  const days = fc.integer({ min: -400, max: 400 })
+
+  it('agrees with UTC calendar arithmetic', () => {
+    fc.assert(
+      fc.property(date, days, (d, n) => {
+        const utc = new Date(`${d}T00:00:00Z`)
+        utc.setUTCDate(utc.getUTCDate() + n)
+        expect(addDays(d, n)).toBe(utc.toISOString().slice(0, 10))
+      })
+    )
+  })
+
+  it('has 0 as identity and composes by adding', () => {
+    fc.assert(
+      fc.property(date, days, days, (d, a, b) => {
+        expect(addDays(d, 0)).toBe(d)
+        expect(addDays(addDays(d, a), b)).toBe(addDays(d, a + b))
+      })
+    )
+  })
+})
+
+describe('dueStatus', () => {
+  const due = (d: string | null, archived = false): Card => ({
+    ...card(1, 1, 'V', archived),
+    due: d,
+  })
+  const today = '2026-12-31'
+
+  it('is overdue before today, due soon today and tomorrow, and later after', () => {
+    expect(dueStatus(due('2026-12-30'), today)).toBe('overdue')
+    expect(dueStatus(due('2026-12-31'), today)).toBe('due-soon')
+    expect(dueStatus(due('2027-01-01'), today)).toBe('due-soon')
+    expect(dueStatus(due('2027-01-02'), today)).toBe('later')
+  })
+
+  it('is none with no due date or when archived', () => {
+    expect(dueStatus(due(null), today)).toBe('none')
+    expect(dueStatus(due('2026-12-30', true), today)).toBe('none')
+    expect(dueStatus(due('2026-12-31', true), today)).toBe('none')
+  })
+
+  it('is overdue exactly when isOverdue says so', () => {
+    fc.assert(
+      fc.property(cards, (cs) => {
+        for (const c of cs)
+          expect(dueStatus(c, today) === 'overdue').toBe(isOverdue(c, today))
+      })
+    )
+  })
+})
+
+describe('assignedCards, groupByDue and dueCount', () => {
+  const dee = { userId: 4, email: MemberId('dee@example.com'), name: 'Dee' }
+  const eve = { userId: 5, email: MemberId('eve@example.com'), name: 'Eve' }
+  const today = '2026-12-08'
+
+  it('keeps only the user’s unarchived cards in unarchived lists, by userId', () => {
+    const d = data(
+      [list(1, 'V'), list(2, 'k', true)],
+      [
+        { ...card(1, 1, 'G'), assignees: [{ ...dee, name: 'D' }] },
+        { ...card(2, 1, 'O'), assignees: [eve, dee] },
+        { ...card(3, 1, 'V'), assignees: [eve] },
+        { ...card(4, 1, 'k', true), assignees: [dee] },
+        { ...card(5, 2, 'V'), assignees: [dee] },
+        { ...card(6, 9, 'V'), assignees: [dee] },
+      ]
+    )
+    expect(assignedCards(d, dee).map((a) => [a.card.id, a.list.id])).toEqual([
+      [1, 1],
+      [2, 1],
+    ])
+    expect(assignedCards(d, dee)[0]?.board).toBe(theBoard)
+    expect(
+      assignedCards({ ...d, board: { ...theBoard, archived: true } }, dee)
+    ).toEqual([])
+  })
+
+  /** A card due `due` on a board titled `boardTitle`, at list and card positions. */
+  const at = (
+    id: number,
+    due: string | null,
+    boardTitle: string,
+    listPosition = 'V',
+    cardPosition = 'V',
+    listId = id
+  ): AssignedCard => ({
+    board: {
+      ...theBoard,
+      id: BoardId(boardTitle.charCodeAt(0)),
+      title: boardTitle,
+    },
+    list: list(listId, listPosition),
+    card: { ...card(id, listId, cardPosition), due },
+  })
+
+  it('groups overdue, due soon, later and no due date, in that order, leaving out empty groups', () => {
+    const groups = groupByDue(
+      [
+        at(1, null, 'A'),
+        at(2, '2026-12-20', 'A'),
+        at(3, '2026-12-09', 'A'),
+        at(4, '2026-12-01', 'A'),
+      ],
+      today
+    )
+    expect(
+      groups.map((g) => [g.status, g.cards.map((c) => c.card.id)])
+    ).toEqual([
+      ['overdue', [4]],
+      ['due-soon', [3]],
+      ['later', [2]],
+      ['none', [1]],
+    ])
+    expect(groupByDue([at(1, null, 'A')], today).map((g) => g.status)).toEqual([
+      'none',
+    ])
+    expect(groupByDue([], today)).toEqual([])
+  })
+
+  it('sorts a group by due date, then board title, then list position, then card position', () => {
+    const groups = groupByDue(
+      [
+        at(1, '2026-12-08', 'B'),
+        at(2, '2026-12-09', 'A'),
+        at(3, '2026-12-08', 'A', 'k'),
+        at(4, '2026-12-08', 'A', 'G', 'k', 9),
+        at(5, '2026-12-08', 'A', 'G', 'G', 9),
+      ],
+      today
+    )
+    expect(groups.map((g) => g.cards.map((c) => c.card.id))).toEqual([
+      [5, 4, 3, 1, 2],
+    ])
+  })
+
+  it('counts overdue and due-soon cards', () => {
+    expect(
+      dueCount(
+        [
+          at(1, '2026-12-01', 'A'),
+          at(2, '2026-12-08', 'A'),
+          at(3, '2026-12-09', 'A'),
+          at(4, '2026-12-10', 'A'),
+          at(5, null, 'A'),
+        ],
+        today
+      )
+    ).toBe(3)
   })
 })
 

@@ -20,6 +20,7 @@ import { Task } from '@b-jones-rfd/tea-set'
 import {
   endOfList,
   endOfLists,
+  type AssignedCard,
   type Board,
   type BoardChanges,
   type BoardData,
@@ -93,6 +94,10 @@ export const start = (env: AppEnv): Task<AppError, Start> =>
 /** List the boards. */
 export const listBoards = (env: AppEnv): Task<AppError, readonly Board[]> =>
   task(() => call(env.store.listBoards()))
+
+/** The current user's shown cards on every board, for My cards and its count. */
+export const myCards = (env: AppEnv): Task<AppError, readonly AssignedCard[]> =>
+  task(() => call(env.store.myCards()))
 
 /** What changed on board `id` after `cursor`, for a poll. */
 export const pollBoard = (

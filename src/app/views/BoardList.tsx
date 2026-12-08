@@ -1,5 +1,5 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
-import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react'
+import { ChevronDownIcon, ChevronRightIcon, ListChecksIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { Button } from '@/app/components/ui/button'
@@ -15,17 +15,22 @@ import { TextForm } from '@/app/views/TextForm'
 import type { Board, Member } from '@/domain/board'
 
 /**
- * The unarchived boards, creating one, and an **Archived boards** section
- * (collapsed at first) to restore archived ones.
+ * The unarchived boards, a **My cards** button with how many of your cards
+ * are overdue or due soon ("3 due", left out when unknown or none), creating
+ * a board, and an **Archived boards** section (collapsed at first) to restore
+ * archived ones.
  */
 export function BoardList({
   user,
   boards,
+  due,
   busy,
   dispatch,
 }: {
   user: Member
   boards: readonly Board[]
+  /** Overdue and due-soon cards assigned to `user`, or `null` when unknown. */
+  due: number | null
   busy: boolean
   dispatch: Dispatch<Msg>
 }) {
@@ -40,6 +45,21 @@ export function BoardList({
           {user.name} · {user.email}
         </p>
       </header>
+
+      <Button
+        variant='outline'
+        className='self-start'
+        disabled={busy}
+        onClick={() => dispatch({ kind: 'MyCardsOpened' })}
+      >
+        <ListChecksIcon data-icon='inline-start' />
+        My cards
+        {due === null || due === 0 ? null : (
+          <span className='rounded-full bg-amber-500/15 px-2 text-xs font-medium text-amber-700 dark:text-amber-400'>
+            {due} due
+          </span>
+        )}
+      </Button>
 
       {shown.length === 0 ? (
         <p className='text-muted-foreground'>

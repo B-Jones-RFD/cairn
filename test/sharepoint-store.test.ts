@@ -10,6 +10,7 @@ import type {
   StoreResult,
 } from '../src/store/board-store.port.js'
 import {
+  MY_CARDS_BOARDS_AT_ONCE,
   openSharePointStore,
   type OpenError,
 } from '../src/store/sharepoint-store.js'
@@ -682,5 +683,98 @@ describe('SharePointStore', () => {
       })
       expect(site.writes).toHaveLength(writes)
     })
+  })
+})
+
+describe('myCards', () => {
+  /**
+   * The client of `site`, where every GET waits a moment before it answers,
+   * recording each path and the most GETs ever in flight at once.
+   */
+  const slow = (site: FakeSite) => {
+    const gets: string[] = []
+    const seen = { inFlight: 0, most: 0 }
+    const client: SpClient = {
+      ...site.client,
+      get: (path) =>
+        AsyncIO.from(async () => {
+          gets.push(decodeURIComponent(path))
+          seen.inFlight += 1
+          seen.most = Math.max(seen.most, seen.inFlight)
+          await new Promise((resolve) => setTimeout(resolve, 1))
+          try {
+            return await site.client.get(path).run()
+          } finally {
+            seen.inFlight -= 1
+          }
+        }),
+    }
+    return { client, gets, seen }
+  }
+
+  /** Six boards, each with a list and a card assigned to Ann, and one archived board. */
+  const sixBoards = async (store: BoardStore) => {
+    const ann = await right(store.currentUser())
+    const ids: number[] = []
+    for (let i = 0; i < 7; i++) {
+      const { board, card } = await boardWithCard(store)
+      await right(store.updateCard(card.id, { assignees: [ann] }))
+      ids.push(board.id)
+    }
+    const archived = ids.pop()!
+    await right(store.updateBoard(BoardId(archived), { archived: true }))
+    return { open: ids, archived }
+  }
+
+  it('reads each unarchived board with the indexed board queries only, never an assignee filter', async () => {
+    const site = cairnSite()
+    const { client, gets } = slow(site)
+    const store = await opened(client)
+    const { open, archived } = await sixBoards(store)
+    gets.length = 0
+    expect(await right(store.myCards())).toHaveLength(open.length)
+
+    const items = gets.filter((g) => g.includes('/items'))
+    expect(
+      items.filter((g) => g.includes("getbytitle('CairnBoards')"))
+    ).toHaveLength(1)
+    expect(
+      items.some(
+        (g) => g.includes('$filter') && g.includes("getbytitle('CairnBoards')")
+      )
+    ).toBe(false)
+    for (const title of ['CairnLists', 'CairnCards'])
+      expect(
+        items
+          .filter((g) => g.includes(`getbytitle('${title}')`))
+          .map((g) => /\$filter=([^&]*)/.exec(g)?.[1])
+          .sort()
+      ).toEqual(open.map((id) => `CairnBoardId eq ${id}`).sort())
+    const filters = gets.map((g) => /\$filter=([^&]*)/.exec(g)?.[1] ?? '')
+    expect(filters.some((f) => f.includes('Assignees'))).toBe(false)
+    expect(gets.some((g) => g.includes(`CairnBoardId eq ${archived}`))).toBe(
+      false
+    )
+  })
+
+  it(`has at most ${MY_CARDS_BOARDS_AT_ONCE} boards in flight`, async () => {
+    const site = cairnSite()
+    const { client, seen } = slow(site)
+    const store = await opened(client)
+    await sixBoards(store)
+    seen.most = 0
+    await right(store.myCards())
+    expect(seen.most).toBe(MY_CARDS_BOARDS_AT_ONCE)
+  })
+
+  it('fails as a whole when one board’s read fails', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    await sixBoards(store)
+    site.failOn = {
+      fragment: "getbytitle('CairnCards')",
+      error: { kind: 'network', message: 'offline' },
+    }
+    expect((await left(store.myCards())).kind).toBe('unavailable')
   })
 })

@@ -66,7 +66,7 @@ const run = (env: AppEnv) => {
   })
 }
 
-/** Today's local date, for overdue marks. */
+/** Today's local date, for overdue and due-soon marks. */
 const today = () => localDate(new Date())
 
 const page = browserPage(document)
@@ -74,9 +74,9 @@ const page = browserPage(document)
 /** Dev: run on `store` once `seed` has filled it. */
 const startDev = async (
   store: BoardStore,
-  seed: (s: BoardStore) => StoreResult<void>
+  seed: (s: BoardStore, today: string) => StoreResult<void>
 ) =>
-  (await seed(store).run()).fold(
+  (await seed(store, today()).run()).fold(
     (error) => fail(describeError({ kind: 'Store', error })),
     () => run({ store, today, page })
   )

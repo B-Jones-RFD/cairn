@@ -5,9 +5,10 @@
  * - {@link visibility} is always on. It reports whether the tab is visible
  *   once when it starts and again on every `visibilitychange`.
  * - {@link every} ticks the poll. It runs only while the tab is visible and a
- *   board or the board list is showing, every {@link POLL_MS} normally and
- *   every {@link RETRY_MS} once polls keep failing. A changed interval
- *   restarts it, since the interval is its `params`.
+ *   screen other than loading is showing: every {@link POLL_MS} normally and
+ *   every {@link RETRY_MS} once polls keep failing, except on My cards, which
+ *   ticks every {@link MINE_POLL_MS} (each of its polls reads every board). A
+ *   changed interval restarts it, since the interval is its `params`.
  *
  * The sources reach the page only through a {@link Page}, so a test can drive
  * them with a fake one. This module uses no DOM types: `program.ts` imports
@@ -24,6 +25,16 @@ export const POLL_MS = 15_000
 
 /** How often it polls instead once {@link FAILURES_TO_BACK_OFF} polls in a row have failed. */
 export const RETRY_MS = 60_000
+
+/** How often a visible My cards screen polls, failing or not, in milliseconds. */
+export const MINE_POLL_MS = 60_000
+
+/**
+ * How often the board list refreshes its "n due" count, in milliseconds of
+ * poll ticks. Each count reads every board, so it runs on every fourth
+ * {@link POLL_MS} tick, not on each one.
+ */
+export const COUNT_EVERY_MS = 60_000
 
 /** How many polls in a row must fail before the note shows and polling slows. */
 export const FAILURES_TO_BACK_OFF = 2
@@ -50,6 +61,15 @@ export const retrying = (failures: number): boolean =>
 export const pollInterval = (failures: number): number =>
   retrying(failures) ? RETRY_MS : POLL_MS
 
+/** The poll interval for `model`'s screen after `failures` failed polls in a row. */
+export const screenInterval = (
+  screen: Model['screen'],
+  failures: number
+): number =>
+  screen === 'mine'
+    ? Math.max(MINE_POLL_MS, pollInterval(failures))
+    : pollInterval(failures)
+
 /**
  * `VisibilityChanged` once at start and on every `visibilitychange`, keyed
  * `'page/visibility'`.
@@ -74,12 +94,15 @@ export const every = (page: Page, ms: number): Sub<Msg> =>
 
 /**
  * What the program listens to for `model`: {@link visibility} always, and
- * {@link every} at the current interval while the tab is visible on the
- * board list or a board.
+ * {@link every} at the screen's interval ({@link screenInterval}) while the
+ * tab is visible on any screen but loading.
  */
 export const subscriptions = (page: Page, model: Model): Sub<Msg> =>
   model.screen !== 'loading' && model.visible
-    ? Sub.batch(visibility(page), every(page, pollInterval(model.failures)))
+    ? Sub.batch(
+        visibility(page),
+        every(page, screenInterval(model.screen, model.failures))
+      )
     : visibility(page)
 
 /** The browser's page: the real `document` and `setInterval`. */

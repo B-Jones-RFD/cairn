@@ -48,6 +48,16 @@
  * (or again as soon as a poll in flight returns), so the unassigned cards
  * show.
  *
+ * **My cards** lists the current user's cards on every board, grouped by due
+ * date (see `groupByDue`). It loads with `myCards` when opened and re-reads
+ * it every 60 seconds while visible (see `subs.ts`), with the same failure
+ * count and back-off as the other screens. Opening a card from it opens the
+ * card's board, then the card's dialog once the board has loaded; Back from
+ * that board returns to My cards. The board list shows how many of those
+ * cards are overdue or due soon ("3 due"): it counts with `myCards` when the
+ * list is shown and again every 60 seconds of its polls, and a failed count
+ * just leaves the number out, with no banner and no failure counted.
+ *
  * @module
  */
 
@@ -63,11 +73,13 @@ import {
   applyChanges,
   assignedCount,
   cardsInList,
+  dueCount,
   endOfList,
   newer,
   newestModified,
   placeDrop,
   visibleLists,
+  type AssignedCard,
   type Board,
   type BoardChanges,
   type BoardData,
@@ -88,6 +100,7 @@ import {
   createBoard,
   listBoards,
   loadSiteUsers,
+  myCards,
   openBoard,
   pollBoard,
   restoreBoard,
@@ -99,7 +112,7 @@ import {
 } from './effects.js'
 import type { AppEnv } from './env.js'
 import type { AppError } from './errors.js'
-import { subscriptions } from './subs.js'
+import { COUNT_EVERY_MS, pollInterval, subscriptions } from './subs.js'
 
 /** The dialog or panel open over a board, besides a card. */
 export type Panel = 'members' | 'archived'
@@ -144,6 +157,41 @@ export type BoardScreen = Polling & {
    * change unassigned.
    */
   readonly pollAgain: boolean
+  /** Where Back goes: the board list, or My cards when the board was opened from there. */
+  readonly back: 'boards' | 'mine'
+  readonly busy: boolean
+  readonly error: AppError | null
+}
+
+/** The board list. */
+export type BoardsScreen = Polling & {
+  readonly screen: 'boards'
+  readonly user: Member
+  /** Every board, archived ones included. */
+  readonly boards: readonly Board[]
+  /**
+   * How many of the user's cards are overdue or due soon, shown beside My
+   * cards: `null` until counted, or when the last count failed.
+   */
+  readonly due: number | null
+  /** Whether a count is in flight. */
+  readonly counting: boolean
+  /** Milliseconds of poll ticks since the last count started. */
+  readonly countAge: number
+  readonly busy: boolean
+  readonly error: AppError | null
+}
+
+/** My cards: the current user's cards on every board. */
+export type MineScreen = Polling & {
+  readonly screen: 'mine'
+  readonly user: Member
+  /** The user's shown cards, or `null` until they first load. */
+  readonly cards: readonly AssignedCard[] | null
+  /** Today's local date (`YYYY-MM-DD`) when the cards were last read, for the groups. */
+  readonly today: string
+  /** The card to open once its board has loaded, while `busy` opening it. */
+  readonly opening: CardId | null
   readonly busy: boolean
   readonly error: AppError | null
 }
@@ -156,14 +204,8 @@ export type Model =
       readonly visible: boolean
       readonly error: AppError | null
     }
-  | (Polling & {
-      readonly screen: 'boards'
-      readonly user: Member
-      /** Every board, archived ones included. */
-      readonly boards: readonly Board[]
-      readonly busy: boolean
-      readonly error: AppError | null
-    })
+  | BoardsScreen
+  | MineScreen
   | BoardScreen
 
 /** Everything that can happen. Requests come from the screens; the rest are effect results. */
@@ -179,7 +221,29 @@ export type Msg =
       readonly kind: 'BoardReady'
       readonly result: Result<AppError, BoardData>
     }
+  /** Leave a board (for the board list or My cards) or My cards (for the board list). */
   | { readonly kind: 'BackRequested' }
+  /** Open My cards from the board list. */
+  | { readonly kind: 'MyCardsOpened' }
+  | {
+      readonly kind: 'MyCardsLoaded'
+      readonly result: Result<AppError, readonly AssignedCard[]>
+    }
+  | {
+      readonly kind: 'MyCardsPolled'
+      readonly result: Result<AppError, readonly AssignedCard[]>
+    }
+  /** The board list's count of overdue and due-soon cards came back. */
+  | {
+      readonly kind: 'DueCounted'
+      readonly result: Result<AppError, readonly AssignedCard[]>
+    }
+  /** Open card `card` on board `boardId` from My cards. */
+  | {
+      readonly kind: 'CardOpenedFromMine'
+      readonly boardId: BoardId
+      readonly card: CardId
+    }
   | { readonly kind: 'ListAdded'; readonly title: string }
   | {
       readonly kind: 'ListCreated'
@@ -481,22 +545,65 @@ export const appProgram = (env: AppEnv): AppProgram => {
     ]
   }
 
-  /** The board list, loading, as left from a board. */
-  const backToBoards = (
-    model: BoardScreen,
-    error: AppError | null
+  const loadMine: Cmd<Msg> = Task.attempt(
+    (result): Msg => ({ kind: 'MyCardsLoaded', result }),
+    myCards(env)
+  )
+  const countDue: Cmd<Msg> = Task.attempt(
+    (result): Msg => ({ kind: 'DueCounted', result }),
+    myCards(env)
+  )
+
+  /**
+   * The board list showing `boards`, entered from `from` with `cmd` to run;
+   * it counts the due cards at once.
+   */
+  const toBoards = (
+    from: Polling & { readonly user: Member },
+    boards: readonly Board[],
+    busy: boolean,
+    error: AppError | null,
+    cmd: Cmd<Msg>
   ): [Model, Cmd<Msg>] => [
     {
       screen: 'boards',
-      user: model.user,
-      boards: [],
-      busy: true,
+      user: from.user,
+      boards,
+      due: null,
+      counting: true,
+      countAge: 0,
+      busy,
       error,
-      visible: model.visible,
+      visible: from.visible,
       polling: false,
-      failures: model.failures,
+      failures: from.failures,
     },
-    loadBoards,
+    Cmd.batch(cmd, countDue),
+  ]
+
+  /** The board list, loading, as left from a board or My cards. */
+  const backToBoards = (
+    model: BoardScreen | MineScreen,
+    error: AppError | null
+  ): [Model, Cmd<Msg>] => toBoards(model, [], true, error, loadBoards)
+
+  /** My cards, loading, entered from `from`. */
+  const toMine = (
+    from: Polling & { readonly user: Member }
+  ): [Model, Cmd<Msg>] => [
+    {
+      screen: 'mine',
+      user: from.user,
+      cards: null,
+      today: env.today(),
+      opening: null,
+      busy: true,
+      error: null,
+      visible: from.visible,
+      polling: false,
+      failures: from.failures,
+    },
+    loadMine,
   ]
 
   /** Start a poll for `model`'s screen. */
@@ -508,6 +615,11 @@ export const appProgram = (env: AppEnv): AppProgram => {
         return Task.attempt(
           (result): Msg => ({ kind: 'BoardsPolled', result }),
           listBoards(env)
+        )
+      case 'mine':
+        return Task.attempt(
+          (result): Msg => ({ kind: 'MyCardsPolled', result }),
+          myCards(env)
         )
       case 'board': {
         const boardId = model.data.board.id
@@ -549,10 +661,15 @@ export const appProgram = (env: AppEnv): AppProgram => {
     Task.attempt((result): Msg => ({ kind: 'Started', result }), start(env)),
   ]
 
-  /** The board screen for freshly loaded `data`, opened from `from`. */
+  /**
+   * The board screen for freshly loaded `data`, opened from `from`, with Back
+   * going to `back` and card `open`'s dialog open if it is shown.
+   */
   const boardScreen = (
     from: Polling & { readonly user: Member },
-    data: BoardData
+    data: BoardData,
+    back: BoardScreen['back'] = 'boards',
+    open: CardId | null = null
   ): BoardScreen => ({
     screen: 'board',
     user: from.user,
@@ -562,12 +679,13 @@ export const appProgram = (env: AppEnv): AppProgram => {
     polling: false,
     failures: from.failures,
     today: env.today(),
-    openCard: null,
+    openCard: stillOpen(data, open),
     panel: null,
     siteUsers: null,
     saving: [],
     removing: null,
     pollAgain: false,
+    back,
     busy: false,
     error: null,
   })
@@ -578,17 +696,13 @@ export const appProgram = (env: AppEnv): AppProgram => {
         if (model.screen !== 'loading') return [model, none]
         if (msg.result.kind === 'Err')
           return [{ ...model, error: msg.result.error }, none]
-        return [
-          {
-            screen: 'boards',
-            user: msg.result.value.user,
-            boards: msg.result.value.boards,
-            busy: false,
-            error: null,
-            ...idle(model.visible),
-          },
-          none,
-        ]
+        return toBoards(
+          { user: msg.result.value.user, ...idle(model.visible) },
+          msg.result.value.boards,
+          false,
+          null,
+          none
+        )
 
       case 'BoardsLoaded':
         if (model.screen !== 'boards') return [model, none]
@@ -611,15 +725,86 @@ export const appProgram = (env: AppEnv): AppProgram => {
         ]
 
       case 'BoardReady':
+        if (model.screen === 'mine')
+          return msg.result.kind === 'Err'
+            ? [
+                {
+                  ...model,
+                  busy: false,
+                  opening: null,
+                  error: msg.result.error,
+                },
+                none,
+              ]
+            : [
+                boardScreen(model, msg.result.value, 'mine', model.opening),
+                none,
+              ]
         if (model.screen !== 'boards') return [model, none]
         return msg.result.kind === 'Err'
           ? [{ ...model, busy: false, error: msg.result.error }, none]
           : [boardScreen(model, msg.result.value), none]
 
       case 'BackRequested':
+        if (model.screen === 'mine')
+          return model.busy ? [model, none] : backToBoards(model, null)
         if (model.screen !== 'board' || model.busy || model.saving.length > 0)
           return [model, none]
-        return backToBoards(model, null)
+        return model.back === 'mine' ? toMine(model) : backToBoards(model, null)
+
+      case 'MyCardsOpened':
+        if (model.screen !== 'boards' || model.busy) return [model, none]
+        return toMine(model)
+
+      case 'MyCardsLoaded':
+        if (model.screen !== 'mine') return [model, none]
+        return msg.result.kind === 'Err'
+          ? [{ ...model, busy: false, error: msg.result.error }, none]
+          : [
+              {
+                ...model,
+                cards: msg.result.value,
+                today: env.today(),
+                busy: false,
+              },
+              none,
+            ]
+
+      case 'MyCardsPolled':
+        if (model.screen !== 'mine' || !model.polling) return [model, none]
+        return msg.result.kind === 'Err'
+          ? [{ ...model, polling: false, failures: model.failures + 1 }, none]
+          : [
+              {
+                ...model,
+                cards: msg.result.value,
+                today: env.today(),
+                polling: false,
+                failures: 0,
+              },
+              none,
+            ]
+
+      case 'DueCounted':
+        if (model.screen !== 'boards' || !model.counting) return [model, none]
+        return [
+          {
+            ...model,
+            due:
+              msg.result.kind === 'Err'
+                ? null
+                : dueCount(msg.result.value, env.today()),
+            counting: false,
+          },
+          none,
+        ]
+
+      case 'CardOpenedFromMine':
+        if (model.screen !== 'mine' || model.busy) return [model, none]
+        return [
+          { ...model, busy: true, opening: msg.card, error: null },
+          Task.attempt(ready, openBoard(env, msg.boardId)),
+        ]
 
       case 'ListAdded':
         if (model.screen !== 'board' || model.busy) return [model, none]
@@ -940,19 +1125,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
         if (model.screen !== 'board') return [model, none]
         return msg.result.kind === 'Err'
           ? [{ ...model, busy: false, error: msg.result.error }, none]
-          : [
-              {
-                screen: 'boards',
-                user: model.user,
-                boards: msg.result.value,
-                busy: false,
-                error: null,
-                visible: model.visible,
-                polling: false,
-                failures: model.failures,
-              },
-              none,
-            ]
+          : toBoards(model, msg.result.value, false, null, none)
 
       case 'BoardRestored':
         if (model.screen !== 'boards' || model.busy) return [model, none]
@@ -998,7 +1171,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
           : [seen, none]
       }
 
-      case 'PollTick':
+      case 'PollTick': {
         if (
           model.screen === 'loading' ||
           !model.visible ||
@@ -1006,7 +1179,17 @@ export const appProgram = (env: AppEnv): AppProgram => {
           model.busy
         )
           return [model, none]
-        return [{ ...model, polling: true }, poll(model)]
+        if (model.screen !== 'boards')
+          return [{ ...model, polling: true }, poll(model)]
+        // The board list also counts the due cards, every COUNT_EVERY_MS of ticks.
+        const countAge = model.countAge + pollInterval(model.failures)
+        return countAge < COUNT_EVERY_MS || model.counting
+          ? [{ ...model, polling: true, countAge }, poll(model)]
+          : [
+              { ...model, polling: true, counting: true, countAge: 0 },
+              Cmd.batch(poll(model), countDue),
+            ]
+      }
 
       case 'BoardsPolled': {
         if (model.screen !== 'boards' || !model.polling) return [model, none]

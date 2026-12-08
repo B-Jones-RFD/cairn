@@ -9,10 +9,17 @@ import {
   type Model,
   type Msg,
 } from '../../src/app/program.js'
-import { POLL_MS, RETRY_MS, type Page } from '../../src/app/subs.js'
+import {
+  COUNT_EVERY_MS,
+  MINE_POLL_MS,
+  POLL_MS,
+  RETRY_MS,
+  type Page,
+} from '../../src/app/subs.js'
 import {
   cardsInList,
   endOfList,
+  groupByDue,
   newestModified,
   visibleLists,
   type BoardData,
@@ -28,6 +35,7 @@ import type {
   BoardStore,
   CardPatch,
   StoreError,
+  StoreResult,
 } from '../../src/store/board-store.port.js'
 import { memoryStore } from '../../src/store/memory-store.js'
 
@@ -1323,5 +1331,195 @@ describe('polling the board list', () => {
       a.model,
       Cmd.none,
     ])
+  })
+})
+
+/** The `Right` of a store call made behind the app's back. */
+const made = async <A>(io: StoreResult<A>): Promise<A> =>
+  (await io.run()).getOrElse((error) => {
+    throw new Error(JSON.stringify(error))
+  })
+
+/**
+ * A store with two boards whose cards are assigned to Ann: "Beta" with
+ * "Late" (overdue), "Today", "Next week" and "Someday" (no due date), and
+ * "Alpha" with "Tomorrow" and a card for nobody. Three are overdue or due soon.
+ */
+const assigned = async (store: BoardStore = fresh()) => {
+  const card = async (
+    boardId: BoardId,
+    listId: ListId,
+    title: string,
+    position: string,
+    due: string | null,
+    assignees: readonly Member[] = [ann]
+  ) => {
+    const created = await made(
+      store.createCard({ boardId, listId, title, position })
+    )
+    return made(store.updateCard(created.id, { due, assignees }))
+  }
+  const beta = await made(store.createBoard({ title: 'Beta' }))
+  const todo = await made(
+    store.createList({ boardId: beta.id, title: 'To do', position: 'V' })
+  )
+  const late = await card(beta.id, todo.id, 'Late', 'G', '2026-12-01')
+  await card(beta.id, todo.id, 'Today', 'O', TODAY)
+  await card(beta.id, todo.id, 'Next week', 'V', '2026-12-15')
+  await card(beta.id, todo.id, 'Someday', 'k', null)
+  const alpha = await made(store.createBoard({ title: 'Alpha' }))
+  const doing = await made(
+    store.createList({ boardId: alpha.id, title: 'Doing', position: 'V' })
+  )
+  await card(alpha.id, doing.id, 'Tomorrow', 'V', '2026-12-09')
+  await card(alpha.id, doing.id, 'Nobody’s', 'k', TODAY, [])
+  return { store, beta, alpha, todo, doing, late, card }
+}
+
+/** My cards as the screen groups them: each group's status and card titles. */
+const groups = (a: App) => {
+  const { cards, today } = screen(a, 'mine')
+  return groupByDue(cards ?? [], today).map((g) => [
+    g.status,
+    g.cards.map((c) => c.card.title),
+  ])
+}
+
+describe('My cards', () => {
+  it('shows the user’s cards grouped overdue, due soon, later and no due date', async () => {
+    const { store } = await assigned()
+    const a = await launch(app(store))
+    await send(a, { kind: 'MyCardsOpened' })
+    expect(screen(a, 'mine')).toMatchObject({
+      busy: false,
+      error: null,
+      today: TODAY,
+    })
+    expect(groups(a)).toEqual([
+      ['overdue', ['Late']],
+      ['due-soon', ['Today', 'Tomorrow']],
+      ['later', ['Next week']],
+      ['none', ['Someday']],
+    ])
+  })
+
+  it('opens a card’s board with its dialog open, and Back returns to My cards, then the board list', async () => {
+    const { store, beta, late } = await assigned()
+    const a = await launch(app(store))
+    await send(a, { kind: 'MyCardsOpened' })
+    await send(a, {
+      kind: 'CardOpenedFromMine',
+      boardId: beta.id,
+      card: late.id,
+    })
+    const board = screen(a, 'board')
+    expect(board.data.board.id).toBe(beta.id)
+    expect(board.openCard).toBe(late.id)
+    expect(board.back).toBe('mine')
+
+    await send(a, { kind: 'BackRequested' })
+    expect(groups(a)[0]).toEqual(['overdue', ['Late']])
+
+    await send(a, { kind: 'BackRequested' })
+    expect(screen(a, 'boards').boards.map((b) => b.title)).toEqual([
+      'Beta',
+      'Alpha',
+    ])
+  })
+
+  it('stays on My cards with the banner when the card’s board can’t be opened', async () => {
+    const { store, late } = await assigned()
+    const a = await launch(app(store))
+    await send(a, { kind: 'MyCardsOpened' })
+    await send(a, {
+      kind: 'CardOpenedFromMine',
+      boardId: BoardId(404),
+      card: late.id,
+    })
+    expect(screen(a, 'mine')).toMatchObject({
+      busy: false,
+      opening: null,
+      error: { kind: 'Store', error: { kind: 'not-found', id: 404 } },
+    })
+  })
+
+  it('shows a failure to load in the banner', async () => {
+    const a = await launch(app(failing('myCards', offline)))
+    await send(a, { kind: 'MyCardsOpened' })
+    expect(screen(a, 'mine')).toMatchObject({
+      cards: null,
+      busy: false,
+      error: { kind: 'Store', error: offline },
+    })
+  })
+
+  it('polls every MINE_POLL_MS, picking up new assignments, and backs off quietly', async () => {
+    const { store, beta, todo, card } = await assigned()
+    let down = false
+    const a = await launch(
+      app({
+        ...store,
+        myCards: () =>
+          down
+            ? AsyncIO.of(Either.left<StoreError, never>(offline))
+            : store.myCards(),
+      })
+    )
+    await send(a, { kind: 'MyCardsOpened' })
+    expect(interval(a)).toBe(MINE_POLL_MS)
+
+    await card(beta.id, todo.id, 'New', 'n', '2026-12-01')
+    await send(a, { kind: 'PollTick' })
+    expect(groups(a)[0]).toEqual(['overdue', ['Late', 'New']])
+
+    down = true
+    await send(a, { kind: 'PollTick' })
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'mine')).toMatchObject({ failures: 2, error: null })
+    expect(interval(a)).toBe(MINE_POLL_MS)
+    down = false
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'mine').failures).toBe(0)
+  })
+})
+
+describe('the board list’s due count', () => {
+  it('counts overdue plus due-soon cards', async () => {
+    const { store } = await assigned()
+    const a = await launch(app(store))
+    expect(screen(a, 'boards')).toMatchObject({ due: 3, counting: false })
+  })
+
+  it('leaves the count out without the banner or a failure when myCards fails', async () => {
+    const { store } = await assigned()
+    const a = await launch(
+      app({ ...store, myCards: failing('myCards', offline).myCards })
+    )
+    expect(screen(a, 'boards')).toMatchObject({
+      due: null,
+      counting: false,
+      error: null,
+      failures: 0,
+    })
+  })
+
+  it('counts again every COUNT_EVERY_MS of polls, not on each one', async () => {
+    const { store, beta, todo, card } = await assigned()
+    const a = await launch(app(store))
+    await card(beta.id, todo.id, 'New', 'n', TODAY)
+    const ticks = COUNT_EVERY_MS / POLL_MS
+    for (let i = 1; i < ticks; i++) await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'boards').due).toBe(3)
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'boards').due).toBe(4)
+  })
+
+  it('counts again on returning to the board list', async () => {
+    const { store, beta, todo, card } = await assigned()
+    const a = await launch(app(store))
+    await send(a, { kind: 'OpenRequested', boardId: beta.id })
+    await card(beta.id, todo.id, 'New', 'n', TODAY)
+    await send(a, { kind: 'BackRequested' })
+    expect(screen(a, 'boards').due).toBe(4)
   })
 })

@@ -2,6 +2,7 @@ import { flattenSubs, type Teardown } from '@b-jones-rfd/tea-set'
 import { describe, expect, it } from 'vitest'
 import type { Model, Msg } from '../../src/app/program.js'
 import {
+  MINE_POLL_MS,
   POLL_MS,
   RETRY_MS,
   every,
@@ -57,6 +58,9 @@ const boards = (visible: boolean, failures = 0): Model => ({
   screen: 'boards',
   user: ann,
   boards: [theBoard],
+  due: null,
+  counting: false,
+  countAge: 0,
   busy: false,
   error: null,
   visible,
@@ -76,6 +80,20 @@ const board = (visible: boolean, failures = 0): Model => ({
   saving: [],
   removing: null,
   pollAgain: false,
+  back: 'boards',
+  busy: false,
+  error: null,
+  visible,
+  polling: false,
+  failures,
+})
+
+const mine = (visible: boolean, failures = 0): Model => ({
+  screen: 'mine',
+  user: ann,
+  cards: [],
+  today: '2026-12-08',
+  opening: null,
   busy: false,
   error: null,
   visible,
@@ -97,6 +115,7 @@ describe('subscriptions', () => {
       only
     )
     expect(sources(boards(false))).toEqual(only)
+    expect(sources(mine(false))).toEqual(only)
     expect(sources(board(false))).toEqual(only)
   })
 
@@ -117,6 +136,15 @@ describe('subscriptions', () => {
     ]
     expect(sources(boards(true, 2))).toEqual(retrying)
     expect(sources(board(true, 5))).toEqual(retrying)
+  })
+
+  it('ticks every MINE_POLL_MS on My cards, failing or not', () => {
+    const slow = [
+      ['page/visibility', null],
+      ['time/every', MINE_POLL_MS],
+    ]
+    expect(sources(mine(true))).toEqual(slow)
+    expect(sources(mine(true, 5))).toEqual(slow)
   })
 })
 
