@@ -36,6 +36,9 @@ importers:
         specifier: 1.4.0
         version: 1.4.0
     devDependencies:
+      '@b-jones-rfd/sp-rest-connect':
+        specifier: 6.1.0
+        version: 6.1.0
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0))
@@ -77,6 +80,14 @@ packages:
 
   '@b-jones-rfd/func-help@0.7.0':
     resolution: {integrity: sha512-Ya03/NHNO28Wl2AzjM9pkK1Gp+YEo65u6KFijOBON95e0T82KBkYAXpEpJJ+8ClGoOrq3/vilKkFWCLKILCESA==}
+    engines: {node: '>=22.12.0'}
+
+  '@b-jones-rfd/ntlm-handshake@1.0.0':
+    resolution: {integrity: sha512-8DaJKhxlfTgGmDiihkRl4epYxKvBO5mvaF3UOl9/Mir+K/CigN5MTGEzmu/bKGBCofN5hvm7jwh6XokcKMw43Q==}
+    engines: {node: '>=22.12.0'}
+
+  '@b-jones-rfd/sp-rest-connect@6.1.0':
+    resolution: {integrity: sha512-tF4sryEGu5HaaWb9tsrMfuge44munZQl9HetGgl/f7CAVRlIq3dAMhe2fgxcfMpGrIuADTEx6wITbdB2O5J78w==}
     engines: {node: '>=22.12.0'}
 
   '@b-jones-rfd/tea-set@2.1.1':
@@ -909,6 +920,12 @@ packages:
 snapshots:
 
   '@b-jones-rfd/func-help@0.7.0': {}
+
+  '@b-jones-rfd/ntlm-handshake@1.0.0': {}
+
+  '@b-jones-rfd/sp-rest-connect@6.1.0':
+    dependencies:
+      '@b-jones-rfd/ntlm-handshake': 1.0.0
 
   '@b-jones-rfd/tea-set@2.1.1': {}
 

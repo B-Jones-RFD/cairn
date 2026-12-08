@@ -5,15 +5,18 @@ Subscription Edition site, with SharePoint lists as the store: the built app is 
 `SiteAssets/cairn/` folder, and it reads and writes the lists through SharePoint's REST API as the
 signed-in person. There is no other server.
 
-This is a spike. The app runs in a browser against an in-memory store with sample boards; the SharePoint
-adapter comes next.
+This is a spike. The app runs in a browser against an in-memory store with sample boards. A separate setup
+page creates cairn's SharePoint lists on a site; the SharePoint adapter comes next.
 
 ## Layout
 
 - `src/domain` – ids, fractional positions, board entities and the helpers that order them (pure)
 - `src/store` – the `BoardStore` port and `MemoryStore`, the in-memory adapter
+- `src/sharepoint` – the list schema, a same-origin SharePoint REST client, and the setup logic
 - `src/dev` – sample boards for `pnpm dev`
 - `src/app` – the tea-set program, its effects and the React views
+- `src/setup`, `setup/index.html` – the setup page
+- `scripts` – the deploy script
 - `test` – unit, property and store contract tests
 
 ## Rules the design depends on
@@ -30,8 +33,31 @@ adapter comes next.
 ```sh
 pnpm install
 pnpm dev        # the app at http://localhost:5173, on MemoryStore with sample boards
-pnpm build      # dist/ with relative asset URLs
+pnpm build      # the app in dist/app, with relative asset URLs
+pnpm build:setup  # the setup page in dist/setup
+pnpm deploy:sp app    # upload dist/app to SiteAssets/cairn
+pnpm deploy:sp setup  # upload dist/setup to SiteAssets/cairn-setup
 pnpm test
 pnpm typecheck
 pnpm format
 ```
+
+## Setting up a site
+
+cairn keeps its boards in three lists, `CairnBoards`, `CairnLists` and `CairnCards`. The setup page
+creates them.
+
+1. Copy `.env.example` to `.env` and fill in the site and an account that can write to its Site Assets
+   library. Node 22.18 or later.
+2. `pnpm build:setup && pnpm deploy:sp setup`. The script prints the page's URL:
+   `<site>/SiteAssets/cairn-setup/index.aspx`.
+3. Open it as someone who can manage lists on the site. It shows which lists and fields exist.
+   **Create missing** creates whatever isn't there; it never changes a field that exists with the wrong
+   type (the page reports it, and fixing it is manual).
+4. `pnpm build && pnpm deploy:sp app` puts the app at `<site>/SiteAssets/cairn/index.aspx`.
+
+**Delete lists** sends the three lists, with everything in them, to the site's recycle bin. It asks for
+the site's title first.
+
+The page finds its site from the path before `/SiteAssets/`; to point it at another, add
+`?web=/sites/other` to its address.

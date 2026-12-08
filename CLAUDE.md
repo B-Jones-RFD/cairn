@@ -5,8 +5,9 @@ SharePoint lists as the store. There is no server of our own: the built app is s
 the site, and it reads and writes the lists through SharePoint's REST API as the signed-in person.
 
 Status: spike. The domain model, the `BoardStore` port and its in-memory adapter are tested; the app
-(board list, create a board, lists and cards) runs in a browser on `MemoryStore`. The SharePoint adapter
-comes next.
+(board list, create a board, lists and cards) runs in a browser on `MemoryStore`. The list schema, a
+same-origin SharePoint REST client and a separate setup page (check, create, delete the lists) exist; the
+SharePoint adapter comes next.
 
 ## How work arrives
 
@@ -42,11 +43,29 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 - `src/domain` – pure: ids, fractional position keys, the board entities and their view helpers, JSON
   decoders. No I/O.
 - `src/store` – the `BoardStore` port and `MemoryStore`.
+- `src/sharepoint` – `schema.ts` (the three lists and their fields, in one place), `client.ts` (the
+  same-origin REST client, shared by the setup page and the coming `SharePointStore`) and `setup.ts`
+  (check, create, recycle; imported only by the setup page, never by the app).
 - `src/dev` – sample data for `pnpm dev`.
 - `src/app` – the tea-set program (`program.ts`), its effects over an injected `AppEnv` (the store),
-  React views and the entry `main.tsx`. Type-checked by `tsconfig.app.json` (Bundler resolution, DOM,
-  `@/*` alias).
+  React views and the entry `main.tsx`. Shared UI components live in `src/app/components/ui`.
+- `src/setup` – the setup page: its tea-set program over an injected `SetupEnv`, effects, views and
+  `main.tsx`. Its HTML entry is `setup/index.html`; it builds with `vite.setup.config.ts`.
+- `src/app` and `src/setup` are type-checked by `tsconfig.app.json` (Bundler resolution, DOM, `@/*`
+  alias); everything else by `tsconfig.json`.
+- `scripts` – `deploy-sp.ts` (run by Node's type stripping, so relative imports use `.ts`) and the
+  pure `plan-deploy.ts` it uses.
 - `test` – unit, property and contract tests.
+
+## Builds and deploy
+
+- `pnpm build` writes the app to `dist/app`; `pnpm build:setup` writes the setup page to `dist/setup`.
+  Both use relative asset URLs.
+- `pnpm deploy:sp app|setup` uploads a build to `SiteAssets/cairn` or `SiteAssets/cairn-setup`, with
+  `index.html` renamed to `index.aspx` and uploaded last, then deletes stale files. It reads `.env`
+  (see `.env.example`).
+- SharePoint field internal names start with `Cairn`; display names stay plain. Change the lists only
+  in `src/sharepoint/schema.ts`.
 
 ## Conventions
 

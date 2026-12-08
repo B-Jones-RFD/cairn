@@ -8,8 +8,15 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "types": ["node"]
   },
-  "include": ["src", "test", "vite.config.ts"],
-  "exclude": ["node_modules", "src/app"]
+  "include": [
+    "src",
+    "test",
+    "scripts",
+    "vite.config.ts",
+    "vite.setup.config.ts"
+  ],
+  "exclude": ["node_modules", "src/app", "src/setup"]
 }
