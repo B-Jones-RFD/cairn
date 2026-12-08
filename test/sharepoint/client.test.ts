@@ -10,6 +10,8 @@ import {
 
 type Call = { url: string; init: RequestInit }
 
+const ORIGIN = 'https://sp.example.com'
+
 /** A fake `fetch` that records calls and answers with `reply(url, init)`. */
 const fakeFetch = (
   reply: (url: string, init: RequestInit) => Response | Promise<Response>
@@ -132,7 +134,10 @@ describe('discoverWeb', () => {
 describe('createClient', () => {
   it('gets with nometadata, relative to the web', async () => {
     const { fetcher, calls } = site()
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '/sites/dev/')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      '/sites/dev/'
+    )
     expect(client.webUrl).toBe('/sites/dev')
     const result = await client.get('_api/web/lists').run()
     expect(result.getOrElse(() => null)).toEqual({ ok: true })
@@ -142,7 +147,10 @@ describe('createClient', () => {
 
   it('fetches the digest once and reuses it', async () => {
     const { fetcher, calls } = site()
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     await client.post('_api/a', { x: 1 }).run()
     await client.post('_api/b').run()
     expect(calls.map((c) => c.url)).toEqual([
@@ -161,7 +169,10 @@ describe('createClient', () => {
   it('refreshes the digest when less than a minute is left', async () => {
     const { fetcher, calls } = site()
     let t = 0
-    const client = createClient({ fetch: fetcher, now: () => t }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => t, origin: ORIGIN },
+      ''
+    )
     await client.post('_api/a').run()
     t = (1800 - 61) * 1000
     await client.post('_api/b').run()
@@ -178,7 +189,10 @@ describe('createClient', () => {
 
   it('tunnels MERGE and DELETE through POST with IF-MATCH: *', async () => {
     const { fetcher, calls } = site()
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     await client.post('_api/m', { Indexed: true }, { method: 'MERGE' }).run()
     await client.post('_api/d', undefined, { method: 'DELETE' }).run()
     expect(calls[1]?.init.method).toBe('POST')
@@ -190,7 +204,10 @@ describe('createClient', () => {
 
   it('sends verbose JSON when asked', async () => {
     const { fetcher, calls } = site()
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     await client.post('_api/v', { a: 1 }, { verbose: true }).run()
     expect(header(calls[1], 'Accept')).toBe('application/json;odata=verbose')
     expect(header(calls[1], 'Content-Type')).toBe(
@@ -204,7 +221,10 @@ describe('createClient', () => {
         ? digestReply()
         : new Response(null, { status: 204 })
     )
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     const result = await client.post('_api/x', {}, { method: 'MERGE' }).run()
     expect(result.isRight()).toBe(true)
     expect(result.getOrElse(() => 'left')).toBe(null)
@@ -222,7 +242,10 @@ describe('createClient', () => {
         404
       )
     )
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     expect(left(await client.get('_api/x').run())).toEqual({
       kind: 'http',
       status: 404,
@@ -235,7 +258,10 @@ describe('createClient', () => {
     const { fetcher } = fakeFetch(() =>
       json({ error: { code: 'X', message: { value: 'Access denied.' } } }, 403)
     )
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     expect(left(await client.get('_api/x').run())).toEqual({
       kind: 'http',
       status: 403,
@@ -258,7 +284,10 @@ describe('createClient', () => {
     const { fetcher } = fakeFetch(() =>
       Promise.reject(new TypeError('offline'))
     )
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     expect(left(await client.get('_api/x').run())).toEqual({
       kind: 'network',
       message: 'offline',
@@ -271,7 +300,10 @@ describe('createClient', () => {
 
   it('makes a non-JSON 2xx body a decode Left', async () => {
     const { fetcher } = fakeFetch(() => new Response('<html>', { status: 200 }))
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     expect(left(await client.get('_api/x').run())).toMatchObject({
       kind: 'decode',
     })
@@ -279,11 +311,202 @@ describe('createClient', () => {
 
   it('stops a write when the digest call fails', async () => {
     const { fetcher, calls } = fakeFetch(() => json({}, 401))
-    const client = createClient({ fetch: fetcher, now: () => 0 }, '')
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
     expect(left(await client.post('_api/x').run())).toMatchObject({
       kind: 'http',
       status: 401,
     })
     expect(calls).toHaveLength(1)
+  })
+})
+
+describe('batch', () => {
+  const CARDS = "_api/web/lists/getbytitle('CairnCards')/items"
+  const merges = [
+    {
+      path: `${CARDS}(1)`,
+      entityType: 'SP.Data.CairnCardsListItem',
+      body: { CairnPosition: 'V' },
+    },
+    {
+      path: `${CARDS}(2)`,
+      entityType: 'SP.Data.CairnCardsListItem',
+      body: { CairnPosition: 'k', CairnListId: 3 },
+    },
+  ]
+
+  /** A `$batch` response with one part per status. */
+  const batchReply = (parts: readonly [number, string, string?][]): Response =>
+    new Response(
+      [
+        ...parts.flatMap(([status, text, body = '']) => [
+          '--batchresponse_1',
+          'Content-Type: application/http',
+          'Content-Transfer-Encoding: binary',
+          '',
+          `HTTP/1.1 ${status} ${text}`,
+          'CONTENT-TYPE: application/json;odata=verbose;charset=utf-8',
+          '',
+          body,
+        ]),
+        '--batchresponse_1--',
+        '',
+      ].join('\r\n'),
+      {
+        status: 200,
+        headers: {
+          'Content-Type': 'multipart/mixed; boundary=batchresponse_1',
+        },
+      }
+    )
+
+  const batchSite = (reply: () => Response) =>
+    fakeFetch((url) =>
+      url.endsWith('/_api/contextinfo') ? digestReply() : reply()
+    )
+
+  it('sends one changeset of verbose MERGEs to $batch', async () => {
+    const { fetcher, calls } = batchSite(() =>
+      batchReply([
+        [204, 'No Content'],
+        [204, 'No Content'],
+      ])
+    )
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: `${ORIGIN}/` },
+      '/sites/dev'
+    )
+    const result = await client.batch(merges).run()
+    expect(result.isRight()).toBe(true)
+    expect(calls.map((c) => c.url)).toEqual([
+      '/sites/dev/_api/contextinfo',
+      '/sites/dev/_api/$batch',
+    ])
+    const call = calls[1]
+    expect(call?.init.method).toBe('POST')
+    expect(header(call, 'X-RequestDigest')).toBe('DIGEST')
+    const batchId = /^multipart\/mixed; boundary=(batch_\S+)$/.exec(
+      header(call, 'Content-Type') ?? ''
+    )?.[1]
+    expect(batchId).toBeDefined()
+    const body = String(call?.init.body)
+    expect(
+      body
+        .split('\n')
+        .every((line, i, all) => i === all.length - 1 || line.endsWith('\r'))
+    ).toBe(true)
+    const lines = body.split('\r\n')
+    expect(lines[0]).toBe(`--${batchId}`)
+    const changesetId = /boundary=(changeset_\S+)$/.exec(lines[1] ?? '')?.[1]
+    expect(changesetId).toBeDefined()
+    expect(changesetId).not.toBe(batchId)
+    expect(lines.filter((l) => l === `--${changesetId}`)).toHaveLength(2)
+    expect(lines).toContain(`--${changesetId}--`)
+    expect(lines.at(-2)).toBe(`--${batchId}--`)
+    expect(lines.filter((l) => l.startsWith('MERGE '))).toEqual([
+      `MERGE ${ORIGIN}/sites/dev/${CARDS}(1) HTTP/1.1`,
+      `MERGE ${ORIGIN}/sites/dev/${CARDS}(2) HTTP/1.1`,
+    ])
+    expect(lines.filter((l) => l === 'IF-MATCH: *')).toHaveLength(2)
+    expect(
+      lines.filter((l) => l === 'Content-Type: application/json;odata=verbose')
+    ).toHaveLength(2)
+    expect(
+      lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
+    ).toEqual([
+      {
+        __metadata: { type: 'SP.Data.CairnCardsListItem' },
+        CairnPosition: 'V',
+      },
+      {
+        __metadata: { type: 'SP.Data.CairnCardsListItem' },
+        CairnPosition: 'k',
+        CairnListId: 3,
+      },
+    ])
+  })
+
+  it('uses a new boundary for each batch', async () => {
+    const { fetcher, calls } = batchSite(() =>
+      batchReply([
+        [204, 'No Content'],
+        [204, 'No Content'],
+      ])
+    )
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
+    await client.batch(merges).run()
+    await client.batch(merges).run()
+    const types = calls
+      .filter((c) => c.url.endsWith('$batch'))
+      .map((c) => header(c, 'Content-Type'))
+    expect(new Set(types).size).toBe(2)
+  })
+
+  it('is a Left with the status of the first failed part', async () => {
+    const { fetcher } = batchSite(() =>
+      batchReply([
+        [204, 'No Content'],
+        [
+          412,
+          'Precondition Failed',
+          JSON.stringify({
+            error: { code: '-1, x', message: { value: 'Item changed' } },
+          }),
+        ],
+      ])
+    )
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
+    const result = await client.batch(merges).run()
+    expect(left(result)).toEqual({
+      kind: 'http',
+      status: 412,
+      code: '-1, x',
+      message: 'Item changed',
+    })
+  })
+
+  it('is a Left when the whole request fails', async () => {
+    const { fetcher } = batchSite(
+      () => new Response('', { status: 403, statusText: 'Forbidden' })
+    )
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
+    expect(left(await client.batch(merges).run())).toMatchObject({
+      kind: 'http',
+      status: 403,
+    })
+  })
+
+  it('is a Left when parts are missing from the answer', async () => {
+    const { fetcher } = batchSite(() => batchReply([[204, 'No Content']]))
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
+    expect(left(await client.batch(merges).run())).toMatchObject({
+      kind: 'decode',
+    })
+  })
+
+  it('sends nothing for an empty batch', async () => {
+    const { fetcher, calls } = site()
+    const client = createClient(
+      { fetch: fetcher, now: () => 0, origin: ORIGIN },
+      ''
+    )
+    const result = await client.batch([]).run()
+    expect(result.isRight()).toBe(true)
+    expect(calls).toEqual([])
   })
 })

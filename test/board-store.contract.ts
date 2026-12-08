@@ -488,5 +488,147 @@ export const boardStoreContract = (
         )
       ).toMatchObject({ kind: 'invalid' })
     })
+
+    describe('setPositions', () => {
+      /** A board with two lists, two cards in the first, and a second board with a list and card. */
+      const twoBoards = async () => {
+        const { board, list } = await boardWithList()
+        const other = await right(
+          store.createList({ boardId: board.id, title: 'Done', position: 'k' })
+        )
+        const a = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title: 'a',
+            position: 'V',
+          })
+        )
+        const b = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title: 'b',
+            position: 'V',
+          })
+        )
+        const elsewhere = await right(store.createBoard({ title: 'Other' }))
+        const farList = await right(
+          store.createList({
+            boardId: elsewhere.id,
+            title: 'Far',
+            position: 'V',
+          })
+        )
+        const farCard = await right(
+          store.createCard({
+            boardId: elsewhere.id,
+            listId: farList.id,
+            title: 'far',
+            position: 'V',
+          })
+        )
+        return { board, list, other, a, b, farList, farCard }
+      }
+
+      it('applies every position and returns the items at higher versions', async () => {
+        const { board, list, other, a, b } = await twoBoards()
+        const result = await right(
+          store.setPositions(board.id, {
+            lists: [
+              { id: list.id, position: 'U' },
+              { id: other.id, position: 'G' },
+            ],
+            cards: [
+              { id: a.id, position: 'k' },
+              { id: b.id, position: 'G', listId: other.id },
+            ],
+          })
+        )
+        const byId = <T extends { readonly id: number }>(
+          items: readonly T[],
+          id: number
+        ) => items.find((i) => i.id === id)
+        expect(result.lists).toHaveLength(2)
+        expect(result.cards).toHaveLength(2)
+        expect(byId(result.lists, list.id)).toMatchObject({ position: 'U' })
+        expect(byId(result.lists, other.id)).toMatchObject({ position: 'G' })
+        expect(byId(result.cards, a.id)).toMatchObject({
+          position: 'k',
+          listId: list.id,
+        })
+        expect(byId(result.cards, b.id)).toMatchObject({
+          position: 'G',
+          listId: other.id,
+        })
+        expect(byId(result.lists, list.id)!.version).toBeGreaterThan(
+          list.version
+        )
+        expect(byId(result.cards, b.id)!.version).toBeGreaterThan(b.version)
+
+        const loaded = await right(store.loadBoard(board.id))
+        for (const l of result.lists) expect(loaded.lists).toContainEqual(l)
+        for (const c of result.cards) expect(loaded.cards).toContainEqual(c)
+      })
+
+      it('changes nothing for no changes', async () => {
+        const { board } = await twoBoards()
+        expect(await right(store.setPositions(board.id, {}))).toEqual({
+          lists: [],
+          cards: [],
+        })
+      })
+
+      it('writes nothing when any change is refused', async () => {
+        const { board, list, a, farList, farCard } = await twoBoards()
+        const before = await right(store.loadBoard(board.id))
+        const refused: [Parameters<BoardStore['setPositions']>[1], string][] = [
+          [
+            {
+              lists: [{ id: list.id, position: 'U' }],
+              cards: [{ id: a.id, position: 'a0' }],
+            },
+            'invalid',
+          ],
+          [
+            {
+              cards: [
+                { id: a.id, position: 'k' },
+                { id: farCard.id, position: 'U' },
+              ],
+            },
+            'invalid',
+          ],
+          [
+            {
+              lists: [
+                { id: list.id, position: 'U' },
+                { id: farList.id, position: 'k' },
+              ],
+            },
+            'invalid',
+          ],
+          [
+            { cards: [{ id: a.id, position: 'k', listId: farList.id }] },
+            'invalid',
+          ],
+          [
+            {
+              lists: [{ id: list.id, position: 'U' }],
+              cards: [{ id: CardId(MISSING), position: 'k' }],
+            },
+            'not-found',
+          ],
+        ]
+        for (const [changes, kind] of refused)
+          expect(
+            await left(store.setPositions(board.id, changes))
+          ).toMatchObject({ kind })
+        expect(await right(store.loadBoard(board.id))).toEqual(before)
+        expect(
+          await left(store.setPositions(BoardId(MISSING), {}))
+        ).toMatchObject({ kind: 'not-found', entity: 'board' })
+      })
+    })
   })
 }

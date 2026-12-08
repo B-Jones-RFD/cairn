@@ -715,6 +715,117 @@ describe('dragging and dropping', () => {
   })
 })
 
+/** A store that records every `setPositions` call, and can fail the next one. */
+const rebalancing = (inner: BoardStore = peopled()) => {
+  const calls: Parameters<BoardStore['setPositions']>[] = []
+  let failNext = false
+  const store: BoardStore = {
+    ...inner,
+    setPositions: (boardId, changes) => {
+      calls.push([boardId, changes])
+      if (!failNext) return inner.setPositions(boardId, changes)
+      failNext = false
+      return AsyncIO.of(Either.left<StoreError, never>(offline))
+    },
+  }
+  return { store, calls, failNextRebalance: () => void (failNext = true) }
+}
+
+/**
+ * `editing` with a third card, "Three", and cards Two and Three set to
+ * `twoAt` and `threeAt` behind the app's back, then polled in.
+ */
+const crowded = async (store: BoardStore, twoAt: string, threeAt: string) => {
+  const board = await editing(store)
+  const { a, todo, one, two } = board
+  await send(a, { kind: 'CardAdded', list: todo, title: 'Three' })
+  const three = cardsInList(screen(a, 'board').data, todo)[2]?.id
+  if (three === undefined) throw new Error('no third card')
+  await store.updateCard(one, { position: '1' }).run()
+  await store.updateCard(two, { position: twoAt }).run()
+  await store.updateCard(three, { position: threeAt }).run()
+  await send(a, { kind: 'PollTick' })
+  expect(titles(a)[0]?.cards).toEqual(['One', 'Two', 'Three'])
+  return { ...board, three }
+}
+
+describe('dropping where no short key fits', () => {
+  it('rebalances a drop between tied cards in one reorder, shown at once', async () => {
+    const { store, calls } = rebalancing()
+    const { a, todo, one } = await crowded(store, 'k', 'k')
+    const [shown, cmd] = a.program.update(
+      { kind: 'CardDropped', card: one, list: todo, index: 1 },
+      a.model
+    )
+    a.model = shown
+    expect(titles(a)[0]?.cards).toEqual(['Two', 'One', 'Three'])
+    expect(screen(a, 'board').saving).toMatchObject([{ entity: 'reorder' }])
+    await settle(a, cmd)
+    expect(calls).toHaveLength(1)
+    expect(screen(a, 'board')).toMatchObject({ saving: [], error: null })
+    expect(titles(a)[0]?.cards).toEqual(['Two', 'One', 'Three'])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('rebalances when the key would be longer than 32 characters', async () => {
+    const { store, calls } = rebalancing()
+    const long = 'V'.repeat(32)
+    const { a, todo, one } = await crowded(store, long, `${long}1`)
+    await send(a, { kind: 'CardDropped', card: one, list: todo, index: 1 })
+    expect(calls).toHaveLength(1)
+    expect(titles(a)[0]?.cards).toEqual(['Two', 'One', 'Three'])
+    const data = screen(a, 'board').data
+    expect(data.cards.every((c) => c.position.length <= 32)).toBe(true)
+    expect(await stored(a)).toEqual(data)
+  })
+
+  it('moves a card into another list between tied cards', async () => {
+    const { store, calls } = rebalancing()
+    const { a, done, one, two, three } = await crowded(store, 'k', 'k')
+    await store.updateCard(two, { listId: done, position: 'k' }).run()
+    await store.updateCard(three, { listId: done, position: 'k' }).run()
+    await send(a, { kind: 'PollTick' })
+    await send(a, { kind: 'CardDropped', card: one, list: done, index: 1 })
+    expect(calls).toHaveLength(1)
+    expect(titles(a)).toEqual([
+      { title: 'To do', cards: [] },
+      { title: 'Done', cards: ['Two', 'One', 'Three'] },
+    ])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('rebalances a drop between tied lists', async () => {
+    const { store, calls } = rebalancing()
+    const { a, todo, done } = await editing(store)
+    await send(a, { kind: 'ListAdded', title: 'Later' })
+    const later = visibleLists(screen(a, 'board').data)[2]?.id
+    if (later === undefined) throw new Error('no third list')
+    await store.updateList(todo, { position: 'k' }).run()
+    await store.updateList(done, { position: 'k' }).run()
+    await store.updateList(later, { position: '1' }).run()
+    await send(a, { kind: 'PollTick' })
+    await send(a, { kind: 'ListDropped', list: later, index: 1 })
+    expect(calls).toHaveLength(1)
+    expect(titles(a).map((l) => l.title)).toEqual(['To do', 'Later', 'Done'])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('shows the banner and reloads when a rebalance fails', async () => {
+    const { store, failNextRebalance } = rebalancing()
+    const { a, todo, one } = await crowded(store, 'k', 'k')
+    failNextRebalance()
+    await send(a, { kind: 'CardDropped', card: one, list: todo, index: 1 })
+    const model = screen(a, 'board')
+    expect(model).toMatchObject({
+      error: { kind: 'Store', error: offline },
+      busy: false,
+      saving: [],
+    })
+    expect(titles(a)[0]?.cards).toEqual(['One', 'Two', 'Three'])
+    expect(await stored(a)).toEqual(model.data)
+  })
+})
+
 describe('when an edit fails', () => {
   it('shows the banner and reloads the board', async () => {
     const { store, failNextUpdate } = flaky()
@@ -1066,6 +1177,23 @@ describe('polling the board list', () => {
     expect(screen(a, 'boards').boards).toEqual(
       (await a.store.listBoards().run()).getOrElse(() => [])
     )
+  })
+
+  it('does not show a restored board archived again when an older poll lands after the restore', async () => {
+    const { a } = await editing()
+    const boardId = screen(a, 'board').data.board.id
+    await send(a, { kind: 'BoardArchived' })
+    // A poll reads the boards while the board is still archived …
+    const [polling, cmd] = a.program.update({ kind: 'PollTick' }, a.model)
+    a.model = polling
+    const late = await runCmd(cmd)
+    // … the restore goes through …
+    await send(a, { kind: 'BoardRestored', boardId })
+    // … and only then does the poll's answer arrive.
+    for (const msg of late) await send(a, msg)
+    const model = screen(a, 'boards')
+    expect(model.polling).toBe(false)
+    expect(model.boards.find((b) => b.id === boardId)?.archived).toBe(false)
   })
 
   it('backs off after two failures without the banner, and recovers', async () => {

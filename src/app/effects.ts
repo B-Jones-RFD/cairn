@@ -33,6 +33,8 @@ import type {
   BoardPatch,
   CardPatch,
   ListPatch,
+  PositionChanges,
+  Repositioned,
   StoreResult,
 } from '../store/board-store.port.js'
 import type { AppEnv } from './env.js'
@@ -158,7 +160,11 @@ export const addCard = (
     )
   })
 
-/** One change to one board, list or card: a field patch for its `update*`. */
+/**
+ * One change: a field patch for one board, list or card's `update*`, or a
+ * `reorder` (a drop that rebalanced its container) for `setPositions` on
+ * board `id`.
+ */
 export type Edit =
   | {
       readonly entity: 'board'
@@ -175,12 +181,18 @@ export type Edit =
       readonly id: CardId
       readonly patch: CardPatch
     }
+  | {
+      readonly entity: 'reorder'
+      readonly id: BoardId
+      readonly changes: PositionChanges
+    }
 
 /** What the store returned for an {@link Edit}: the entity as it now is. */
 export type Saved =
   | { readonly entity: 'board'; readonly value: Board }
   | { readonly entity: 'list'; readonly value: CardList }
   | { readonly entity: 'card'; readonly value: Card }
+  | { readonly entity: 'reorder'; readonly value: Repositioned }
 
 /**
  * Send `edit` to the store as it is: titles aren't checked here, so a blank
@@ -203,6 +215,11 @@ export const saveEdit = (env: AppEnv, edit: Edit): Task<AppError, Saved> =>
         return {
           entity: 'card',
           value: await call(env.store.updateCard(edit.id, edit.patch)),
+        }
+      case 'reorder':
+        return {
+          entity: 'reorder',
+          value: await call(env.store.setPositions(edit.id, edit.changes)),
         }
     }
   })

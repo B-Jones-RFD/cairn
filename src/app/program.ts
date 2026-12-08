@@ -22,12 +22,17 @@
  *
  * A drag-and-drop arrives as `CardDropped` or `ListDropped`: the target and an
  * index. The program works out the new position key from the board as it is
- * now and turns the drop into one `CardEdited` or `ListEdited`, so a drop is
- * an ordinary optimistic edit. A drop that changes nothing sends nothing.
+ * now (`placeDrop`) and turns the drop into one `CardEdited` or `ListEdited`,
+ * so a drop is an ordinary optimistic edit. When no short key fits (tied
+ * neighbours, or keys grown long), the drop rebalances its container instead:
+ * one `reorder` edit with fresh keys for the container's items and the
+ * dropped one, queued and shown like any other edit and saved with
+ * `setPositions`. A drop that changes nothing sends nothing.
  *
  * **Polling** brings in other people's changes while the tab is visible (see
  * `subs.ts` for the timer). Each `PollTick` starts one poll, unless one is in
- * flight or the screen is `busy`. The board list re-reads every board; a
+ * flight or the screen is `busy`. The board list re-reads every board and
+ * merges by id (a board shown at a higher or equal `version` stays); a
  * board asks `changesSince` its `cursor`, merges what comes back (a higher
  * `version` replaces; an equal or lower one is ignored, so a poll read just
  * before a save can't undo it, even in the same second) and lays the queued
@@ -53,7 +58,7 @@ import {
   endOfList,
   newer,
   newestModified,
-  positionAt,
+  placeDrop,
   visibleLists,
   type Board,
   type BoardChanges,
@@ -62,7 +67,7 @@ import {
   type CardList,
   type Member,
 } from '../domain/board.js'
-import type { BoardId, CardId, ListId } from '../domain/ids.js'
+import { CardId, ListId, type BoardId } from '../domain/ids.js'
 import type {
   BoardPatch,
   CardPatch,
@@ -285,8 +290,41 @@ const applyEdit = (data: BoardData, edit: Edit): BoardData => {
           c.id === edit.id ? { ...c, ...shown(edit.patch) } : c
         ),
       }
+    case 'reorder': {
+      if (edit.id !== data.board.id) return data
+      const lists = new Map(
+        (edit.changes.lists ?? []).map((l) => [l.id, l] as const)
+      )
+      const cards = new Map(
+        (edit.changes.cards ?? []).map((c) => [c.id, c] as const)
+      )
+      return {
+        ...data,
+        lists: data.lists.map((l) => {
+          const change = lists.get(l.id)
+          return change === undefined ? l : { ...l, position: change.position }
+        }),
+        cards: data.cards.map((c) => {
+          const change = cards.get(c.id)
+          return change === undefined
+            ? c
+            : {
+                ...c,
+                position: change.position,
+                listId: change.listId ?? c.listId,
+              }
+        }),
+      }
+    }
   }
 }
+
+/** Whether `edit` changes nothing, so it isn't queued. */
+const isEmpty = (edit: Edit): boolean =>
+  edit.entity === 'reorder'
+    ? (edit.changes.lists ?? []).length === 0 &&
+      (edit.changes.cards ?? []).length === 0
+    : Object.keys(edit.patch).length === 0
 
 /**
  * `data` with the store's copy of a saved entity in place of the one shown,
@@ -313,7 +351,31 @@ const replace = (data: BoardData, saved: Saved): BoardData => {
           c.id === saved.value.id && newer(saved.value, c) ? saved.value : c
         ),
       }
+    case 'reorder':
+      return applyChanges(data, {
+        board: null,
+        lists: saved.value.lists.filter((l) => l.boardId === data.board.id),
+        cards: saved.value.cards.filter((c) => c.boardId === data.board.id),
+        cursor: '',
+      })
   }
+}
+
+/**
+ * The board list after a poll: `polled`, in its order, except that a board
+ * shown at a version at least as high as the polled copy stays as shown (a
+ * poll read before a restore can't undo it). Boards the poll didn't return
+ * are dropped.
+ */
+const mergeBoards = (
+  shown: readonly Board[],
+  polled: readonly Board[]
+): readonly Board[] => {
+  const byId = new Map(shown.map((b) => [b.id, b] as const))
+  return polled.map((b) => {
+    const current = byId.get(b.id)
+    return current === undefined || newer(b, current) ? b : current
+  })
 }
 
 /** An open card stays open only while it is shown on the board. */
@@ -380,7 +442,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
    * An empty patch is ignored.
    */
   const enqueue = (model: BoardScreen, edit: Edit): [Model, Cmd<Msg>] => {
-    if (Object.keys(edit.patch).length === 0) return [model, none]
+    if (isEmpty(edit)) return [model, none]
     const data = applyEdit(model.data, edit)
     return [
       {
@@ -631,23 +693,37 @@ export const appProgram = (env: AppEnv): AppProgram => {
           shownCards.findIndex((c) => c.id === card.id) === index
         )
           return [model, none]
-        return positionAt(others, index).fold(
+        const all = model.data.cards.filter((c) => c.listId === msg.list)
+        return placeDrop(all, others, card.id, index).fold(
           (error): [Model, Cmd<Msg>] => [
             { ...model, error: { kind: 'Position', error } },
             none,
           ],
-          (position) =>
-            update(
-              {
-                kind: 'CardEdited',
-                card: card.id,
-                patch:
-                  card.listId === msg.list
-                    ? { position }
-                    : { listId: msg.list, position },
+          (placed) => {
+            const moved = card.listId === msg.list ? {} : { listId: msg.list }
+            if (placed.kind === 'single')
+              return update(
+                {
+                  kind: 'CardEdited',
+                  card: card.id,
+                  patch: { ...moved, position: placed.position },
+                },
+                model
+              )
+            return enqueue(model, {
+              entity: 'reorder',
+              id: model.data.board.id,
+              changes: {
+                cards: [
+                  ...[...placed.positions].map(([id, position]) => ({
+                    id: CardId(id),
+                    position,
+                  })),
+                  { id: card.id, position: placed.position, ...moved },
+                ],
               },
-              model
-            )
+            })
+          }
         )
       }
 
@@ -659,16 +735,34 @@ export const appProgram = (env: AppEnv): AppProgram => {
         const others = shownLists.filter((l) => l.id !== msg.list)
         const index = clamp(msg.index, others.length)
         if (index === current) return [model, none]
-        return positionAt(others, index).fold(
+        return placeDrop(model.data.lists, others, msg.list, index).fold(
           (error): [Model, Cmd<Msg>] => [
             { ...model, error: { kind: 'Position', error } },
             none,
           ],
-          (position) =>
-            update(
-              { kind: 'ListEdited', list: msg.list, patch: { position } },
-              model
-            )
+          (placed): [Model, Cmd<Msg>] =>
+            placed.kind === 'single'
+              ? update(
+                  {
+                    kind: 'ListEdited',
+                    list: msg.list,
+                    patch: { position: placed.position },
+                  },
+                  model
+                )
+              : enqueue(model, {
+                  entity: 'reorder',
+                  id: model.data.board.id,
+                  changes: {
+                    lists: [
+                      ...[...placed.positions].map(([id, position]) => ({
+                        id: ListId(id),
+                        position,
+                      })),
+                      { id: msg.list, position: placed.position },
+                    ],
+                  },
+                })
         )
       }
 
@@ -854,7 +948,9 @@ export const appProgram = (env: AppEnv): AppProgram => {
         return [
           {
             ...model,
-            boards: model.busy ? model.boards : msg.result.value,
+            boards: model.busy
+              ? model.boards
+              : mergeBoards(model.boards, msg.result.value),
             polling: false,
             failures: 0,
           },

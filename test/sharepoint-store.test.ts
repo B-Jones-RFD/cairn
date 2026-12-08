@@ -14,7 +14,7 @@ import {
   type OpenError,
 } from '../src/store/sharepoint-store.js'
 import { boardStoreContract } from './board-store.contract.js'
-import { ANN, fakeSite, type FakeSite } from './sharepoint/fake-site.js'
+import { ANN, BATCH, fakeSite, type FakeSite } from './sharepoint/fake-site.js'
 
 const START = Date.UTC(2026, 11, 8, 12, 0, 0, 300)
 
@@ -470,5 +470,75 @@ describe('SharePointStore', () => {
       await left(store.updateCard(card.id, { due: '2027-02-30' }))
     ).toMatchObject({ kind: 'invalid' })
     expect(site.writes).toHaveLength(writes)
+  })
+
+  it('sends setPositions as one $batch of MERGEs naming the entity type', async () => {
+    const site = cairnSite()
+    const { client, gets } = spied(site)
+    const store = await opened(client)
+    const { board, list, card } = await boardWithCard(store)
+    const other = await right(
+      store.createList({ boardId: board.id, title: 'Done', position: 'k' })
+    )
+    const writes = site.writes.length
+    const result = await right(
+      store.setPositions(board.id, {
+        lists: [{ id: list.id, position: 'U' }],
+        cards: [{ id: card.id, position: 'G', listId: other.id }],
+      })
+    )
+    expect(site.writes.slice(writes)).toEqual([
+      {
+        path: BATCH,
+        body: [
+          {
+            path: `_api/web/lists/getbytitle('CairnLists')/items(${list.id})`,
+            entityType: 'SP.Data.CairnListsListItem',
+            body: { CairnPosition: 'U' },
+          },
+          {
+            path: `_api/web/lists/getbytitle('CairnCards')/items(${card.id})`,
+            entityType: 'SP.Data.CairnCardsListItem',
+            body: { CairnListId: other.id, CairnPosition: 'G' },
+          },
+        ],
+        verbose: true,
+        method: undefined,
+      },
+    ])
+    expect(result.cards[0]).toMatchObject({ listId: other.id, position: 'G' })
+
+    // The entity types are read once, then cached.
+    await right(
+      store.setPositions(board.id, {
+        lists: [{ id: list.id, position: 'W' }],
+        cards: [{ id: card.id, position: 'H' }],
+      })
+    )
+    expect(
+      gets.filter((g) => g.includes('ListItemEntityTypeFullName'))
+    ).toHaveLength(2)
+  })
+
+  it('makes a failed $batch part a Left, keeping the parts before it', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board, list, card } = await boardWithCard(store)
+    site.failOn = {
+      fragment: `CairnCards')/items(${card.id})`,
+      error: { kind: 'http', status: 500, code: null, message: 'boom' },
+    }
+    expect(
+      await left(
+        store.setPositions(board.id, {
+          lists: [{ id: list.id, position: 'U' }],
+          cards: [{ id: card.id, position: 'G' }],
+        })
+      )
+    ).toMatchObject({ kind: 'unavailable' })
+    site.failOn = null
+    const loaded = await right(store.loadBoard(board.id))
+    expect(loaded.lists[0]?.position).toBe('U')
+    expect(loaded.cards[0]?.position).toBe('V')
   })
 })

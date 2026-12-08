@@ -94,7 +94,7 @@ const startSharePoint = async () => {
     async (error) => fail(error.message),
     async ({ serverRelativeUrl }) => {
       const client = createClient(
-        { fetch: browserFetch, now: Date.now },
+        { fetch: browserFetch, now: Date.now, origin: window.location.origin },
         serverRelativeUrl
       )
       ;(await openSharePointStore(client).run()).fold(

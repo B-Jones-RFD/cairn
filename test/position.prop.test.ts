@@ -1,6 +1,11 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { DIGITS, isValidKey, keyBetween } from '../src/domain/position.js'
+import {
+  DIGITS,
+  isValidKey,
+  keyBetween,
+  spreadKeys,
+} from '../src/domain/position.js'
 
 const key = fc
   .string({ unit: fc.constantFrom(...DIGITS), minLength: 1, maxLength: 8 })
@@ -63,5 +68,36 @@ describe('keyBetween', () => {
     expect(keyBetween('a0', null).isLeft()).toBe(true)
     expect(keyBetween('b', 'a').isLeft()).toBe(true)
     expect(keyBetween('a', 'a').isLeft()).toBe(true)
+  })
+})
+
+describe('spreadKeys', () => {
+  it('gives n valid, strictly increasing keys of one length, with room everywhere', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 2000 }), (n) => {
+        const keys = spreadKeys(n)
+        expect(keys).toHaveLength(n)
+        expect(keys.every(isValidKey)).toBe(true)
+        expect(new Set(keys.map((k) => k.length)).size).toBeLessThanOrEqual(1)
+        for (let i = 1; i < keys.length; i++)
+          expect(keys[i - 1]! < keys[i]!).toBe(true)
+        if (n === 0) return
+        expect(keyBetween(null, keys[0]!).isRight()).toBe(true)
+        expect(keyBetween(keys[n - 1]!, null).isRight()).toBe(true)
+        for (let i = 1; i < keys.length; i++) {
+          const k = between(keys[i - 1]!, keys[i]!)
+          expect(k.length).toBeLessThanOrEqual(keys[i]!.length + 1)
+        }
+      }),
+      { numRuns: 50 }
+    )
+  })
+
+  it('uses the shortest length that fits', () => {
+    expect(spreadKeys(1)).toEqual(['V'])
+    expect(spreadKeys(30)[0]).toHaveLength(1)
+    expect(spreadKeys(31)[0]).toHaveLength(2)
+    expect(spreadKeys(2000)[0]).toHaveLength(3)
+    expect(spreadKeys(-3)).toEqual([])
   })
 })

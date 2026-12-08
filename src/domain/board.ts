@@ -13,7 +13,7 @@
 
 import type { Either } from '@b-jones-rfd/func-help'
 import type { BoardId, CardId, ListId, MemberId } from './ids.js'
-import { keyBetween, type PositionError } from './position.js'
+import { keyBetween, spreadKeys, type PositionError } from './position.js'
 
 /** A person on a board: their SharePoint user id, email and display name. */
 export type Member = {
@@ -157,7 +157,8 @@ export const newestModified = (data: BoardData): string =>
     data.board.modified
   )
 
-type Placed = { readonly id: number; readonly position: string }
+/** Anything with an id and a position key: a list or a card. */
+export type Placed = { readonly id: number; readonly position: string }
 
 /**
  * Order by position key, then by id when two items share a key. Plain string
@@ -203,10 +204,7 @@ export const endOfList = (
  * shows at `index`.
  *
  * Fails with `NotOrdered` when the two neighbours share a key (no key fits
- * between them) until keys are rebalanced.
- *
- * @TODO: Rebalance a list's keys (a multi-item write) so a drop between tied
- * keys can succeed.
+ * between them); {@link placeDrop} rebalances the container then.
  */
 export const positionAt = (
   ordered: readonly { readonly position: string }[],
@@ -217,6 +215,71 @@ export const positionAt = (
     ordered[i - 1]?.position ?? null,
     ordered[i]?.position ?? null
   )
+}
+
+/** The longest key a drop writes before {@link placeDrop} rebalances instead. */
+export const MAX_DROP_KEY_LENGTH = 32
+
+/**
+ * Where a dropped item goes. `single`: one new key for the dropped item.
+ * `rebalance`: new keys for other items in its container (only those whose
+ * key changed) as well as the dropped item's `position`.
+ */
+export type Rebalance =
+  | { readonly kind: 'single'; readonly position: string }
+  | {
+      readonly kind: 'rebalance'
+      readonly positions: ReadonlyMap<number, string>
+      readonly position: string
+    }
+
+/**
+ * Where item `draggedId`, dropped at `index` among `visible`, goes.
+ *
+ * `all` is every item in the target container (a board's lists, or one
+ * list's cards), archived ones included; `visible` is its shown items in
+ * display order. The dragged item is left out of both if it is there, so
+ * `index` counts as in {@link positionAt}.
+ *
+ * When {@link positionAt} gives a key of at most
+ * {@link MAX_DROP_KEY_LENGTH} characters, that is the `single` answer.
+ * Otherwise (tied neighbours, or a key grown too long) every item in `all`,
+ * in its current order (key, then id), gets a key from `spreadKeys`, and the
+ * dragged item goes between its new visible neighbour before and the next
+ * item of `all` after that, so it ties with nothing, archived items keep
+ * their place, and it still shows at `index`.
+ */
+export const placeDrop = (
+  all: readonly Placed[],
+  visible: readonly Placed[],
+  draggedId: number,
+  index: number
+): Either<PositionError, Rebalance> => {
+  const shown = visible.filter((item) => item.id !== draggedId)
+  const single = positionAt(shown, index)
+  if (
+    single.isRight() &&
+    single.getOrElse(() => '').length <= MAX_DROP_KEY_LENGTH
+  )
+    return single.map((position): Rebalance => ({ kind: 'single', position }))
+  const others = all.filter((item) => item.id !== draggedId).sort(byPosition)
+  const keys = spreadKeys(others.length)
+  const fresh = new Map<number, string>()
+  others.forEach((item, i) => fresh.set(item.id, keys[i] ?? item.position))
+  const i = Math.max(0, Math.min(Math.trunc(index), shown.length))
+  const before = shown[i - 1]
+  const at =
+    before === undefined ? 0 : others.findIndex((o) => o.id === before.id) + 1
+  const after = others[at]
+  const positions = new Map<number, string>()
+  for (const item of others) {
+    const key = fresh.get(item.id)
+    if (key !== undefined && key !== item.position) positions.set(item.id, key)
+  }
+  return keyBetween(
+    before === undefined ? null : (fresh.get(before.id) ?? null),
+    after === undefined ? null : (fresh.get(after.id) ?? null)
+  ).map((position): Rebalance => ({ kind: 'rebalance', positions, position }))
 }
 
 /** The board's archived lists, in position order. */

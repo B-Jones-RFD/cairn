@@ -12,6 +12,10 @@
  *   `$expand` as a load, because neither a create nor a `MERGE` returns the
  *   expanded person fields (a `MERGE` returns no body at all).
  * - Updates `MERGE` only the patch's fields, with `If-Match: *`.
+ * - `setPositions` checks everything first, sends every position in one
+ *   `$batch` changeset (each part a verbose `MERGE` naming the list's item
+ *   entity type, read once per list and cached), then re-reads the board's
+ *   lists or cards to return the changed ones.
  * - Before writing it makes the same checks as `MemoryStore` (blank titles,
  *   position keys, due dates, a list on the board named), so both adapters
  *   give the same `invalid` errors.
@@ -75,6 +79,7 @@ import type {
   BoardStore,
   CardPatch,
   ListPatch,
+  Repositioned,
   StoreError,
   StoreResult,
 } from './board-store.port.js'
@@ -470,6 +475,17 @@ const shapeQuery = (key: ListKey, extra: Record<string, string> = {}) =>
     ...extra,
   })
 
+/** `_api/web/lists/getbytitle('…')`'s item entity type, for `$batch` bodies. */
+const entityTypePath = (key: ListKey): string =>
+  `_api/web/lists/getbytitle('${LISTS[key].title}')?${query({
+    $select: 'ListItemEntityTypeFullName',
+  })}`
+
+const entityTypeDecoder: Decoder<string> = (input, path) =>
+  object(input, path).bind((o) =>
+    field(o, 'ListItemEntityTypeFullName', string, path)
+  )
+
 /** `CairnBoardId eq <id>`, from the schema. */
 const onBoard = (boardId: BoardId): string =>
   `${rest(FIELDS.board)} eq ${boardId}`
@@ -659,6 +675,31 @@ const sharePointStore = (client: SpClient): BoardStore => {
     return list
   }
 
+  const entityTypes = new Map<ListKey, string>()
+  /** List `key`'s `ListItemEntityTypeFullName`, read once and then cached. */
+  const entityType = async (key: ListKey): Promise<string> => {
+    const known = entityTypes.get(key)
+    if (known !== undefined) return known
+    const type = decode(await get(entityTypePath(key), null), entityTypeDecoder)
+    entityTypes.set(key, type)
+    return type
+  }
+
+  /**
+   * Stop unless item `id` is in `onBoard` (the board's items of one kind):
+   * `not-found` if it doesn't exist at all, `invalid` if it is on another board.
+   */
+  const requireOn = async (
+    onBoard: ReadonlySet<number>,
+    boardId: BoardId,
+    entity: 'list' | 'card',
+    id: number
+  ): Promise<void> => {
+    if (onBoard.has(id)) return
+    await (entity === 'list' ? readList(ListId(id)) : readCard(CardId(id)))
+    must(invalid<void>(`${entity} ${id} is not on board ${boardId}`))
+  }
+
   let me: Member | null = null
   const currentUser = async (): Promise<Member> => {
     if (me === null)
@@ -760,6 +801,78 @@ const sharePointStore = (client: SpClient): BoardStore => {
         )
         await merge('cards', 'card', cardId, cardFields(patch))
         return readCard(cardId)
+      }),
+
+    setPositions: (boardId, changes) =>
+      guard(async (): Promise<Repositioned> => {
+        const listChanges = changes.lists ?? []
+        const cardChanges = changes.cards ?? []
+        for (const c of [...listChanges, ...cardChanges])
+          must(checkPosition(c.position))
+        await readBoard(boardId)
+        const targets = cardChanges.flatMap((c) =>
+          c.listId === undefined ? [] : [c.listId]
+        )
+        const lists =
+          listChanges.length > 0 || targets.length > 0
+            ? await readAll('lists', listDecoder, onBoard(boardId))
+            : []
+        const cards =
+          cardChanges.length > 0
+            ? await readAll('cards', cardDecoder, onBoard(boardId))
+            : []
+        const listIds = new Set<number>(lists.map((l) => l.id))
+        const cardIds = new Set<number>(cards.map((c) => c.id))
+        for (const { id } of listChanges)
+          await requireOn(listIds, boardId, 'list', id)
+        for (const { id } of cardChanges)
+          await requireOn(cardIds, boardId, 'card', id)
+        for (const listId of targets)
+          await requireOn(listIds, boardId, 'list', listId)
+        if (listChanges.length === 0 && cardChanges.length === 0)
+          return { lists: [], cards: [] }
+
+        const listType = listChanges.length > 0 ? await entityType('lists') : ''
+        const cardType = cardChanges.length > 0 ? await entityType('cards') : ''
+        must(
+          (
+            await client
+              .batch([
+                ...listChanges.map((c) => ({
+                  path: `${itemsPath('lists')}(${c.id})`,
+                  entityType: listType,
+                  body: listFields({ position: c.position }),
+                })),
+                ...cardChanges.map((c) => ({
+                  path: `${itemsPath('cards')}(${c.id})`,
+                  entityType: cardType,
+                  body: cardFields(
+                    c.listId === undefined
+                      ? { position: c.position }
+                      : { position: c.position, listId: c.listId }
+                  ),
+                })),
+              ])
+              .run()
+          ).mapLeft((e) => toStoreError(e, null))
+        )
+
+        const changedLists = new Set<number>(listChanges.map((c) => c.id))
+        const changedCards = new Set<number>(cardChanges.map((c) => c.id))
+        return {
+          lists:
+            listChanges.length === 0
+              ? []
+              : (await readAll('lists', listDecoder, onBoard(boardId))).filter(
+                  (l) => changedLists.has(l.id)
+                ),
+          cards:
+            cardChanges.length === 0
+              ? []
+              : (await readAll('cards', cardDecoder, onBoard(boardId))).filter(
+                  (c) => changedCards.has(c.id)
+                ),
+        }
       }),
 
     changesSince: (boardId, cursor) =>

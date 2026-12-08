@@ -67,6 +67,18 @@ export type PostOptions = {
 }
 
 /**
+ * One `MERGE` in a {@link SpClient.batch}: `body`'s fields into the item at
+ * `path` (relative to the web, such as
+ * `_api/web/lists/getbytitle('CairnCards')/items(3)`), whose list item
+ * entity type is `entityType` (the list's `ListItemEntityTypeFullName`).
+ */
+export type BatchMerge = {
+  readonly path: string
+  readonly entityType: string
+  readonly body: Readonly<Record<string, unknown>>
+}
+
+/**
  * REST calls against one web. Paths are relative to the web, such as
  * `_api/web/lists`. A successful body is parsed JSON, or `null` if empty.
  */
@@ -80,6 +92,13 @@ export type SpClient = {
     body?: unknown,
     options?: PostOptions
   ) => SpResult<unknown>
+  /**
+   * Several `MERGE`s in one `$batch` request, as one changeset, each with
+   * `IF-MATCH: *`. SharePoint runs the parts in order but doesn't roll back:
+   * a `Left` (the first part that wasn't 2xx) can leave earlier parts saved.
+   * An empty list sends nothing.
+   */
+  readonly batch: (merges: readonly BatchMerge[]) => SpResult<void>
 }
 
 /** What the client needs from the browser, injected so tests can fake it. */
@@ -87,6 +106,11 @@ export type ClientEnv = {
   readonly fetch: typeof fetch
   /** Milliseconds since the epoch, for digest expiry. */
   readonly now: () => number
+  /**
+   * The page's origin, such as `https://sp.example.com`: a `$batch` part
+   * names its item with an absolute URL.
+   */
+  readonly origin: string
 }
 
 /** Where the page is, for {@link discoverWeb}. */
@@ -267,6 +291,75 @@ export const discoverWeb = (env: {
     : readWeb(env.fetch, webUrl)
 }
 
+const CRLF = '\r\n'
+
+/**
+ * The body of a `$batch` request: one changeset of verbose `MERGE`s, each to
+ * `base` + `/` + its path, with CRLF line endings.
+ */
+export const batchBody = (
+  base: string,
+  batchId: string,
+  changesetId: string,
+  merges: readonly BatchMerge[]
+): string => {
+  const lines: string[] = [
+    `--${batchId}`,
+    `Content-Type: multipart/mixed; boundary=${changesetId}`,
+    '',
+  ]
+  for (const merge of merges)
+    lines.push(
+      `--${changesetId}`,
+      'Content-Type: application/http',
+      'Content-Transfer-Encoding: binary',
+      '',
+      `MERGE ${join(base, merge.path)} HTTP/1.1`,
+      `Content-Type: ${VERBOSE}`,
+      `Accept: ${VERBOSE}`,
+      'IF-MATCH: *',
+      '',
+      JSON.stringify({ __metadata: { type: merge.entityType }, ...merge.body }),
+      ''
+    )
+  lines.push(`--${changesetId}--`, '', `--${batchId}--`, '')
+  return lines.join(CRLF)
+}
+
+/**
+ * Read a `$batch` response: every part's `HTTP/1.1 <status>` line, in order.
+ * The first part that isn't 2xx is an `http` error with its status and
+ * SharePoint's message from its body. A response with fewer parts than
+ * `sent` and no failure is a `decode` error.
+ */
+export const parseBatchResponse = (
+  text: string,
+  sent: number
+): Either<SpError, void> => {
+  const lines = text.split(/\r?\n/)
+  let parts = 0
+  for (let i = 0; i < lines.length; i++) {
+    const status = /^HTTP\/1\.1 (\d{3})(?: (.*))?$/.exec(lines[i] ?? '')
+    if (status === null) continue
+    parts++
+    const code = Number(status[1])
+    if (code >= 200 && code < 300) continue
+    // The part's body: after its headers' blank line, up to the next boundary.
+    let j = i + 1
+    while (j < lines.length && (lines[j] ?? '').trim() !== '') j++
+    const body: string[] = []
+    for (j++; j < lines.length && !(lines[j] ?? '').startsWith('--'); j++)
+      body.push(lines[j] ?? '')
+    return left(parseErrorBody(code, status[2] ?? '', body.join('\n')))
+  }
+  return parts >= sent
+    ? right(undefined)
+    : left({
+        kind: 'decode',
+        message: `$batch answered ${parts} of ${sent} parts`,
+      })
+}
+
 type Digest = { readonly value: string; readonly expires: number }
 
 const decodeDigest = (input: unknown, path: string) =>
@@ -335,5 +428,42 @@ export const createClient = (env: ClientEnv, webUrl: string): SpClient => {
       )
     )
 
-  return { webUrl: web, get, post }
+  let batches = 0
+
+  const batch = (merges: readonly BatchMerge[]): SpResult<void> =>
+    AsyncIO.from(async () => {
+      if (merges.length === 0) return right<void>(undefined)
+      const token = await freshDigest()
+      if (token.isLeft()) return token.map((): void => undefined)
+      const id = `${env.now().toString(36)}_${++batches}`
+      const batchId = `batch_${id}`
+      const body = batchBody(
+        `${env.origin.replace(/\/+$/, '')}${web}`,
+        batchId,
+        `changeset_${id}`,
+        merges
+      )
+      let response: Response
+      let text: string
+      try {
+        response = await env.fetch(join(web, '_api/$batch'), {
+          credentials: 'same-origin',
+          method: 'POST',
+          headers: {
+            Accept: VERBOSE,
+            'Content-Type': `multipart/mixed; boundary=${batchId}`,
+            'X-RequestDigest': token.getOrElse(() => ''),
+          },
+          body,
+        })
+        text = await response.text()
+      } catch (error) {
+        return left<void>({ kind: 'network', message: messageOf(error) })
+      }
+      return response.ok
+        ? parseBatchResponse(text, merges.length)
+        : left<void>(parseErrorBody(response.status, response.statusText, text))
+    })
+
+  return { webUrl: web, get, post, batch }
 }

@@ -100,6 +100,26 @@ export type CardPatch = Partial<
   >
 >
 
+/**
+ * New positions for several items on one board, as a rebalance writes them:
+ * lists by id, and cards by id, each card optionally moved to list `listId`
+ * (the dropped card, when it lands in another list).
+ */
+export type PositionChanges = {
+  readonly lists?: readonly { readonly id: ListId; readonly position: string }[]
+  readonly cards?: readonly {
+    readonly id: CardId
+    readonly position: string
+    readonly listId?: ListId
+  }[]
+}
+
+/** The lists and cards {@link BoardStore.setPositions} changed, as the store now has them. */
+export type Repositioned = {
+  readonly lists: readonly CardList[]
+  readonly cards: readonly Card[]
+}
+
 /** What changed on a board after a cursor (defined in the domain, which merges it). */
 export type { BoardChanges } from '../domain/board.js'
 
@@ -128,6 +148,19 @@ export type BoardStore = {
   readonly updateList: (id: ListId, patch: ListPatch) => StoreResult<CardList>
   /** Change the named fields of a card. */
   readonly updateCard: (id: CardId, patch: CardPatch) => StoreResult<Card>
+  /**
+   * Set several positions on board `boardId` at once (and, for a card, its
+   * list when `listId` is given). Every position, every id and every
+   * `listId` is checked first: a bad key is `invalid`, an unknown id
+   * `not-found`, and a list or card on another board `invalid`, and then
+   * nothing is written. Returns the changed lists and cards, each at a
+   * higher `version`. Not atomic once checked: a store failure part way can
+   * leave some positions saved.
+   */
+  readonly setPositions: (
+    boardId: BoardId,
+    changes: PositionChanges
+  ) => StoreResult<Repositioned>
   /**
    * Everything on board `boardId` modified after `cursor` (an ISO timestamp,
    * such as the newest `modified` the app has seen), each at its newest

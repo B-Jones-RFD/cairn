@@ -10,8 +10,12 @@ import {
   initials,
   isOverdue,
   newestModified,
+  MAX_DROP_KEY_LENGTH,
+  placeDrop,
   positionAt,
   visibleLists,
+  type Placed,
+  type Rebalance,
   type Board,
   type BoardChanges,
   type BoardData,
@@ -20,7 +24,7 @@ import {
 } from '../src/domain/board.js'
 import { BoardId, CardId, ListId, MemberId } from '../src/domain/ids.js'
 import { DIGITS, isValidKey } from '../src/domain/position.js'
-import { board, cardLists, cards, listIds } from './arbitraries.js'
+import { board, cardLists, cards, listIds, position } from './arbitraries.js'
 
 const theBoard: Board = {
   id: board,
@@ -491,5 +495,113 @@ describe('newestModified', () => {
 
   it('is the board’s on an empty board', () => {
     expect(newestModified(data([]))).toBe(theBoard.modified)
+  })
+})
+
+describe('placeDrop', () => {
+  const byKey = (a: Placed, b: Placed) =>
+    a.position < b.position ? -1 : a.position > b.position ? 1 : a.id - b.id
+  const ok = (result: ReturnType<typeof placeDrop>): Rebalance =>
+    result.getOrElse((e) => {
+      throw new Error(JSON.stringify(e))
+    })
+
+  it('gives one key when there is room', () => {
+    const all = [
+      { id: 1, position: 'G' },
+      { id: 2, position: 'V' },
+    ]
+    expect(ok(placeDrop(all, all, 9, 1))).toEqual({
+      kind: 'single',
+      position: 'O',
+    })
+  })
+
+  it('rebalances between tied neighbours', () => {
+    const all = [
+      { id: 1, position: 'V' },
+      { id: 2, position: 'V' },
+    ]
+    const result = ok(placeDrop(all, all, 9, 1))
+    expect(result.kind).toBe('rebalance')
+  })
+
+  it('rebalances when the key would be too long', () => {
+    const before = 'V'.repeat(MAX_DROP_KEY_LENGTH)
+    const all = [
+      { id: 1, position: before },
+      { id: 2, position: before + '1' },
+    ]
+    expect(positionAt(all, 1).isRight()).toBe(true)
+    const result = ok(placeDrop(all, all, 9, 1))
+    expect(result.kind).toBe('rebalance')
+    expect(result.position.length).toBeLessThanOrEqual(MAX_DROP_KEY_LENGTH)
+  })
+
+  /** A container: items with tie-prone keys, some archived, and a dragged item. */
+  const container = fc
+    .uniqueArray(
+      fc.record({
+        id: fc.integer({ min: 1, max: 60 }),
+        position: fc.oneof(
+          position,
+          fc.constant('V'.repeat(MAX_DROP_KEY_LENGTH))
+        ),
+        archived: fc.boolean(),
+      }),
+      { selector: (i) => i.id, maxLength: 25 }
+    )
+    .chain((items) =>
+      fc.record({
+        items: fc.constant(items),
+        dragged: fc.oneof(
+          fc.constant(100),
+          ...(items.length === 0
+            ? []
+            : [fc.constantFrom(...items.map((i) => i.id))])
+        ),
+        index: fc.integer({ min: -2, max: 30 }),
+      })
+    )
+
+  it('always places the dragged item at the index, keeping every other order', () => {
+    fc.assert(
+      fc.property(container, ({ items, dragged, index }) => {
+        const all = items
+        const visible = items.filter((i) => !i.archived).sort(byKey)
+        const result = ok(placeDrop(all, visible, dragged, index))
+        expect(isValidKey(result.position)).toBe(true)
+        expect(result.position.length).toBeLessThanOrEqual(MAX_DROP_KEY_LENGTH)
+        const others = all.filter((i) => i.id !== dragged)
+        const shown = visible.filter((i) => i.id !== dragged)
+        const at = Math.max(0, Math.min(index, shown.length))
+        const fresh = others.map((i) => ({
+          ...i,
+          position:
+            result.kind === 'rebalance'
+              ? (result.positions.get(i.id) ?? i.position)
+              : i.position,
+        }))
+        const after = [
+          ...fresh,
+          { id: dragged, position: result.position, archived: false },
+        ].sort(byKey)
+        // The dragged item shows at `index` among the visible ones.
+        const shownAfter = after.filter((i) => !i.archived).map((i) => i.id)
+        const expected = shown.map((i) => i.id)
+        expected.splice(at, 0, dragged)
+        expect(shownAfter).toEqual(expected)
+        if (result.kind === 'single') return
+        // Every other item keeps its order, archived ones included, and no
+        // two keys tie any more.
+        expect(after.filter((i) => i.id !== dragged).map((i) => i.id)).toEqual(
+          [...others].sort(byKey).map((i) => i.id)
+        )
+        expect(new Set(after.map((i) => i.position)).size).toBe(after.length)
+        // Only changed keys are listed.
+        for (const [id, key] of result.positions)
+          expect(others.find((i) => i.id === id)?.position).not.toBe(key)
+      })
+    )
   })
 })

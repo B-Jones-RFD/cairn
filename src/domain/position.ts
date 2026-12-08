@@ -71,3 +71,37 @@ export const keyBetween = (
     return Either.left({ kind: 'NotOrdered', before, after })
   return Either.right(midpoint(before ?? '', after))
 }
+
+/**
+ * `n` fresh keys for a container being rebalanced: strictly increasing, all
+ * the same length (the shortest that fits `n` with a gap of at least two
+ * values between neighbours and at both ends) and evenly spaced through the
+ * key space, so later drops land in wide gaps and give short keys. `n` of 0
+ * or less gives none.
+ */
+export const spreadKeys = (n: number): readonly string[] => {
+  const count = Math.max(0, Math.trunc(n))
+  if (count === 0) return []
+  let length = 1
+  while (BASE ** length < 2 * (count + 1)) length++
+  const space = BASE ** length
+  const keys: string[] = []
+  for (let i = 1; i <= count; i++) {
+    let value = Math.floor((i * space) / (count + 1))
+    // A key can't end in `0`; the gaps are at least 2, so one up stays in order.
+    if (value % BASE === 0) value++
+    keys.push(encode(value, length))
+  }
+  return keys
+}
+
+/** `value` as exactly `length` base-62 digits, with leading zeros. */
+const encode = (value: number, length: number): string => {
+  let out = ''
+  let rest = value
+  for (let i = 0; i < length; i++) {
+    out = (DIGITS[rest % BASE] ?? '') + out
+    rest = Math.floor(rest / BASE)
+  }
+  return out
+}

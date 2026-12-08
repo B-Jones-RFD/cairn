@@ -14,13 +14,22 @@
  * (with `true`/`false` literals too) over each user's `PrincipalType` and
  * `IsHiddenInUI`. An expanded multi-person field with nobody set is
  * left out, with only `<Field>Id: []` and `<Field>StringId: []` in its place,
- * as the dev site does.
+ * as the dev site does. `batch` logs one write to `_api/$batch` (its body the
+ * merges) and runs the `MERGE`s in order, stopping at the first that fails
+ * without undoing the ones before, as SharePoint does; each must name its
+ * list's `ListItemEntityTypeFullName` (`SP.Data.<Title>ListItem`), which
+ * `_api/web/lists/getbytitle('…')?$select=ListItemEntityTypeFullName` reads.
  *
  * @module
  */
 
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
-import type { SpClient, SpError, WebInfo } from '../../src/sharepoint/client.js'
+import type {
+  BatchMerge,
+  SpClient,
+  SpError,
+  WebInfo,
+} from '../../src/sharepoint/client.js'
 
 /** A field as the fake stores it (the properties `checkSetup` reads). */
 export type FakeField = {
@@ -114,6 +123,13 @@ const builtIns = (): FakeField[] => [
   { InternalName: 'Modified', TypeAsString: 'DateTime', Indexed: false },
 ]
 
+/** Where `batch` logs its write. */
+export const BATCH = '_api/$batch'
+
+/** A list's `ListItemEntityTypeFullName`, as SharePoint names it. */
+export const entityTypeOf = (list: { readonly Title: string }): string =>
+  `SP.Data.${list.Title}ListItem`
+
 const attr = (xml: string, name: string): string | undefined =>
   new RegExp(`\\b${name}="([^"]*)"`).exec(xml)?.[1]
 
@@ -201,7 +217,36 @@ export const fakeSite = ({
         })
         return respond('POST', path, body, options.method)
       },
+      batch: (merges) =>
+        AsyncIO.from(async () => {
+          if (merges.length === 0) return Either.right<void, SpError>(undefined)
+          site.writes.push({
+            path: BATCH,
+            body: merges,
+            verbose: true,
+            method: undefined,
+          })
+          for (const merge of merges) {
+            const result = await batchPart(merge).run()
+            if (result.isLeft()) return result.map((): void => undefined)
+          }
+          return Either.right<void, SpError>(undefined)
+        }),
     },
+  }
+
+  /** One `MERGE` of a `$batch`. */
+  const batchPart = (merge: BatchMerge) => {
+    if (site.failOn !== null && BATCH.includes(site.failOn.fragment))
+      return fail(site.failOn.error)
+    const items = ITEMS.exec(merge.path)
+    if (items === null || items[2] === undefined)
+      return badRequest(`not an item: ${merge.path}`)
+    const list = byTitle(items[1] ?? '')
+    if (list === undefined) return notFound(`List ${items[1]} does not exist`)
+    if (merge.entityType !== entityTypeOf(list))
+      return badRequest(`wrong entity type ${merge.entityType}`)
+    return respond('POST', merge.path, merge.body, 'MERGE')
   }
 
   const byId = (id: string): FakeList | undefined =>
@@ -385,6 +430,16 @@ export const fakeSite = ({
           value.push(userView(user))
         }
         return ok({ value })
+      }
+      const typeOf =
+        /^_api\/web\/lists\/getbytitle\('([^']+)'\)\?\$select=ListItemEntityTypeFullName$/.exec(
+          path
+        )
+      if (typeOf !== null) {
+        const list = byTitle(typeOf[1] ?? '')
+        return list === undefined
+          ? notFound(path)
+          : ok({ ListItemEntityTypeFullName: entityTypeOf(list) })
       }
       if (path.startsWith('_api/web?'))
         return ok({

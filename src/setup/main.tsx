@@ -35,7 +35,10 @@ const env: SetupEnv = {
   client: (webUrl) => {
     const existing = clients.get(webUrl)
     if (existing !== undefined) return existing
-    const client = createClient({ fetch: browserFetch, now: Date.now }, webUrl)
+    const client = createClient(
+      { fetch: browserFetch, now: Date.now, origin: window.location.origin },
+      webUrl
+    )
     clients.set(webUrl, client)
     return client
   },

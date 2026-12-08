@@ -27,6 +27,7 @@ import { BoardId, CardId, ListId } from '../domain/ids.js'
 import type {
   BoardChanges,
   BoardStore,
+  Repositioned,
   StoreError,
   StoreResult,
 } from './board-store.port.js'
@@ -268,6 +269,68 @@ export const memoryStore = ({
             })
         )
       ),
+
+    setPositions: (boardId, changes) =>
+      defer(() => {
+        const listChanges = changes.lists ?? []
+        const cardChanges = changes.cards ?? []
+        const onBoard = <T extends { readonly boardId: BoardId }>(
+          found: Result<T>,
+          what: string
+        ): Result<T> =>
+          found.bind((item) =>
+            item.boardId === boardId
+              ? ok(item)
+              : invalid<T>(`${what} is not on board ${boardId}`)
+          )
+        // Check everything before writing anything.
+        const checks: Result<unknown>[] = [
+          board(boardId),
+          ...[...listChanges, ...cardChanges].map((c) =>
+            checkPosition(c.position)
+          ),
+          ...listChanges.map((c) => onBoard(list(c.id), `list ${c.id}`)),
+          ...cardChanges.map((c) => onBoard(card(c.id), `card ${c.id}`)),
+          ...cardChanges.flatMap((c) =>
+            c.listId === undefined ? [] : [listOn(boardId, c.listId)]
+          ),
+        ]
+        return Either.traverse(checks, (check) => check).map(
+          (): Repositioned => {
+            const changedLists = new Map<ListId, CardList>()
+            for (const { id, position } of listChanges) {
+              const l = changedLists.get(id) ?? lists.get(id)
+              if (l === undefined) continue
+              const updated: CardList = {
+                ...l,
+                position,
+                modified: stamp(),
+                version: l.version + 1,
+              }
+              lists.set(id, updated)
+              changedLists.set(id, updated)
+            }
+            const changedCards = new Map<CardId, Card>()
+            for (const { id, position, listId } of cardChanges) {
+              const c = changedCards.get(id) ?? cards.get(id)
+              if (c === undefined) continue
+              const updated: Card = {
+                ...c,
+                position,
+                ...(listId === undefined ? {} : { listId }),
+                modified: stamp(),
+                version: c.version + 1,
+              }
+              cards.set(id, updated)
+              changedCards.set(id, updated)
+            }
+            return {
+              lists: [...changedLists.values()],
+              cards: [...changedCards.values()],
+            }
+          }
+        )
+      }),
 
     changesSince: (boardId, cursor) =>
       defer(() => {
