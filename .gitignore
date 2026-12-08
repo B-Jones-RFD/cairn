@@ -1,5 +1,7 @@
 # deps
 node_modules/
+# npm's lockfile, from `npm install` on the deployment machine. Only pnpm-lock.yaml is committed.
+package-lock.json
 
 # build and test output
 dist/
@@ -22,3 +24,6 @@ coverage/
 
 # feature briefs (repo is public)
 .briefs/
+
+# throwaway spikes, such as the SharePoint probe
+spike/
