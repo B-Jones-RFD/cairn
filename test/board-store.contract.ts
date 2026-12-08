@@ -94,6 +94,17 @@ export const boardStoreContract = (
       })
     })
 
+    it('lists site users, the current user included', async () => {
+      const user = await right(store.currentUser())
+      const users = await right(store.siteUsers())
+      expect(users).toContainEqual(user)
+      for (const u of users) {
+        expect(Number.isSafeInteger(u.userId)).toBe(true)
+        expect(u.email).not.toBe('')
+        expect(typeof u.name).toBe('string')
+      }
+    })
+
     it('returns created entities from listBoards and loadBoard, with server ids and modified', async () => {
       const { board, list } = await boardWithList()
       const card = await right(

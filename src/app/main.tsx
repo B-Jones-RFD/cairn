@@ -16,7 +16,7 @@ import { element, type Running } from '@b-jones-rfd/tea-set'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import type { AppEnv } from '@/app/env'
+import { localDate, type AppEnv } from '@/app/env'
 import { describeError } from '@/app/errors'
 import { appProgram, type Msg } from '@/app/program'
 import { App } from '@/app/views/App'
@@ -65,6 +65,9 @@ const run = (env: AppEnv) => {
   })
 }
 
+/** Today's local date, for overdue marks. */
+const today = () => localDate(new Date())
+
 /** Dev: run on `store` once `seed` has filled it. */
 const startDev = async (
   store: BoardStore,
@@ -72,7 +75,7 @@ const startDev = async (
 ) =>
   (await seed(store).run()).fold(
     (error) => fail(describeError({ kind: 'Store', error })),
-    () => run({ store })
+    () => run({ store, today })
   )
 
 // `fetch` must be called with `window` as `this`, so pass a wrapper, not the method.
@@ -101,7 +104,7 @@ const startSharePoint = async () => {
                 />
               )
             : fail(error.message),
-        (store) => run({ store })
+        (store) => run({ store, today })
       )
     }
   )
@@ -111,8 +114,8 @@ const startSharePoint = async () => {
 // build removes (`import.meta.env.DEV` is replaced with `false`).
 ;(import.meta.env.DEV
   ? Promise.all([import('@/store/memory-store'), import('@/dev/seed')]).then(
-      ([{ memoryStore }, { devUser, seed }]) =>
-        startDev(memoryStore({ user: devUser }), seed)
+      ([{ memoryStore }, { devUser, devSiteUsers, seed }]) =>
+        startDev(memoryStore({ user: devUser, users: devSiteUsers }), seed)
     )
   : startSharePoint()
 ).catch((error: unknown) => fail(message(error)))

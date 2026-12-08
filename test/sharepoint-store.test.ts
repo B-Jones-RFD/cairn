@@ -167,6 +167,48 @@ describe('SharePointStore', () => {
     expect((await right(fresh.currentUser())).email).toBe('corp\\bo')
   })
 
+  it('lists site users: users only, not hidden, mapped as members, by name', async () => {
+    const site = cairnSite()
+    site.users.push(
+      {
+        Id: 12,
+        Title: 'Bo Park',
+        Email: '',
+        LoginName: 'i:0#.w|CORP\\bo',
+      },
+      {
+        Id: 3,
+        Title: 'Al Cruz',
+        Email: 'Al.Cruz@Example.com',
+        LoginName: 'i:0#.w|corp\\al',
+      },
+      {
+        Id: 1073741823,
+        Title: 'System Account',
+        Email: '',
+        LoginName: 'SHAREPOINT\\system',
+        IsHiddenInUI: true,
+      },
+      {
+        Id: 40,
+        Title: 'Plans Members',
+        Email: '',
+        LoginName: 'Plans Members',
+        PrincipalType: 8,
+      }
+    )
+    const { client, gets } = spied(site)
+    const store = await opened(client)
+    expect(await right(store.siteUsers())).toEqual([
+      { userId: 3, email: 'al.cruz@example.com', name: 'Al Cruz' },
+      { userId: ANN.Id, email: 'ann.lee@example.com', name: 'Ann Lee' },
+      { userId: 12, email: 'corp\\bo', name: 'Bo Park' },
+    ])
+    expect(gets).toContain(
+      '_api/web/siteusers?$filter=PrincipalType eq 1 and IsHiddenInUI eq false&$select=Id,Title,Email,LoginName&$top=5000'
+    )
+  })
+
   it("reads a null description as '' and a null or empty due as null", async () => {
     const site = cairnSite()
     const store = await opened(site.client)

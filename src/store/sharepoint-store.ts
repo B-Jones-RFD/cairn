@@ -13,6 +13,8 @@
  *   position keys, due dates, a list on the board named), so both adapters
  *   give the same `invalid` errors.
  * - Reads page through `odata.nextLink`, 5000 items at a time.
+ * - `siteUsers` reads `_api/web/siteusers` (users only, hidden ones left out)
+ *   in one request of up to 5000.
  * - `changesSince` looks 5 seconds behind the cursor ({@link OVERLAP_MS}), so
  *   it may repeat items the caller has seen, but never misses one stamped in
  *   the cursor's own second.
@@ -224,8 +226,11 @@ const peopleOf = (
     : fail<readonly Member[]>(where, `expanded people for ${restName(f)}`)
 }
 
-/** `_api/web/currentuser`: `{ Id, Title, Email, LoginName }`. */
-const currentUserDecoder: Decoder<Member> = (input, path) =>
+/**
+ * A site user, as `_api/web/currentuser` and `_api/web/siteusers` return
+ * them: `{ Id, Title, Email, LoginName }`.
+ */
+const siteUserDecoder: Decoder<Member> = (input, path) =>
   object(input, path).bind((o) =>
     Either.sequence([
       field(o, 'Id', count, path),
@@ -335,6 +340,12 @@ const pageOf =
       ]).map(([items, next]): Page<A> => ({ items, next: next ?? null }))
     )
 
+/** `_api/web/siteusers`: `{ value: [user, …] }`. */
+const siteUsersDecoder: Decoder<readonly Member[]> = (input, path) =>
+  object(input, path).bind((o) =>
+    field(o, 'value', array(siteUserDecoder), path)
+  )
+
 const createdId: Decoder<number> = (input, path) =>
   object(input, path).bind((o) => field(o, 'Id', count, path))
 
@@ -442,6 +453,16 @@ const webRelative = (webUrl: string, link: string): string | null => {
     ? full.slice(prefix.length)
     : null
 }
+
+/**
+ * People who can be made members: users (`PrincipalType` 1, not groups) that
+ * aren't hidden, which leaves out system accounts.
+ */
+const SITE_USERS = `_api/web/siteusers?${query({
+  $filter: 'PrincipalType eq 1 and IsHiddenInUI eq false',
+  $select: 'Id,Title,Email,LoginName',
+  $top: String(PAGE_SIZE),
+})}`
 
 const titleFilter = SCHEMA.map((l) => `Title eq '${l.title}'`).join(' or ')
 
@@ -604,13 +625,20 @@ const sharePointStore = (client: SpClient): BoardStore => {
           `_api/web/currentuser?${query({ $select: 'Id,Title,Email,LoginName' })}`,
           null
         ),
-        currentUserDecoder
+        siteUserDecoder
       )
     return me
   }
 
   return {
     currentUser: () => guard(currentUser),
+
+    siteUsers: () =>
+      guard(async () =>
+        [...decode(await get(SITE_USERS, null), siteUsersDecoder)].sort(
+          (a, b) => a.name.localeCompare(b.name)
+        )
+      ),
 
     listBoards: () => guard(() => readAll('boards', boardDecoder)),
 

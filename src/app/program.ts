@@ -4,13 +4,25 @@
  * tasks in `effects.ts`, so `update` can be tested by running its commands
  * against an {@link AppEnv} over a `MemoryStore`.
  *
- * One effect runs at a time. While `busy`, requests from the screen are
- * ignored, so two new items are never placed from the same board data (they
- * would get the same position).
+ * Two kinds of work:
+ *
+ * - **Loads and creates** run one at a time. While `busy`, requests from the
+ *   screen are ignored, so two new items are never placed from the same board
+ *   data (they would get the same position).
+ * - **Edits** are optimistic. An `*Edited` message changes the model at once
+ *   and joins the `saving` queue, which sends one edit at a time, in order.
+ *   When the store answers, its version replaces the entity, and the edits
+ *   still queued are laid over it again, so a slow answer never undoes a
+ *   newer edit on screen. If the store fails, the banner shows the error, the
+ *   queue is dropped and the board is reloaded: no per-edit undo.
+ *
+ * Edits are ignored while `busy`; creates and leaving the board wait for the
+ * queue to empty.
  *
  * @module
  */
 
+import { Either } from '@b-jones-rfd/func-help'
 import {
   Cmd,
   Sub,
@@ -19,25 +31,61 @@ import {
   type Program,
   type Result,
 } from '@b-jones-rfd/tea-set'
-import type {
-  Board,
-  BoardData,
-  Card,
-  CardList,
-  Member,
+import {
+  endOfList,
+  type Board,
+  type BoardData,
+  type Card,
+  type CardList,
+  type Member,
 } from '../domain/board.js'
-import type { BoardId, ListId } from '../domain/ids.js'
+import type { BoardId, CardId, ListId } from '../domain/ids.js'
+import type {
+  BoardPatch,
+  CardPatch,
+  ListPatch,
+} from '../store/board-store.port.js'
 import {
   addCard,
   addList,
+  archiveBoard,
   createBoard,
   listBoards,
+  loadSiteUsers,
   openBoard,
+  restoreBoard,
+  saveEdit,
   start,
+  type Edit,
+  type Saved,
   type Start,
 } from './effects.js'
 import type { AppEnv } from './env.js'
 import type { AppError } from './errors.js'
+
+/** The dialog or panel open over a board, besides a card. */
+export type Panel = 'members' | 'archived'
+
+/** One board, open. */
+export type BoardScreen = {
+  readonly screen: 'board'
+  readonly user: Member
+  readonly data: BoardData
+  /** Today's local date (`YYYY-MM-DD`) when the board was loaded, for overdue marks. */
+  readonly today: string
+  /** The card whose dialog is open. */
+  readonly openCard: CardId | null
+  readonly panel: Panel | null
+  /**
+   * The site's users for the member picker: `null` until the members dialog
+   * first opens on this board, `'loading'` while they load.
+   */
+  readonly siteUsers: readonly Member[] | 'loading' | null
+  /** Edits not yet saved, oldest first. The first is with the store. */
+  readonly saving: readonly Edit[]
+  readonly busy: boolean
+  readonly error: AppError | null
+}
 
 /** Which screen is showing, and what it shows. `error` is the banner. */
 export type Model =
@@ -45,17 +93,12 @@ export type Model =
   | {
       readonly screen: 'boards'
       readonly user: Member
+      /** Every board, archived ones included. */
       readonly boards: readonly Board[]
       readonly busy: boolean
       readonly error: AppError | null
     }
-  | {
-      readonly screen: 'board'
-      readonly user: Member
-      readonly data: BoardData
-      readonly busy: boolean
-      readonly error: AppError | null
-    }
+  | BoardScreen
 
 /** Everything that can happen. Requests come from the screens; the rest are effect results. */
 export type Msg =
@@ -82,6 +125,48 @@ export type Msg =
       readonly title: string
     }
   | { readonly kind: 'CardCreated'; readonly result: Result<AppError, Card> }
+  /** Change the open board's fields. */
+  | { readonly kind: 'BoardEdited'; readonly patch: BoardPatch }
+  /** Change a list's fields. */
+  | {
+      readonly kind: 'ListEdited'
+      readonly list: ListId
+      readonly patch: ListPatch
+    }
+  /**
+   * Change a card's fields. A `listId` without a `position` moves the card to
+   * the end of that list.
+   */
+  | {
+      readonly kind: 'CardEdited'
+      readonly card: CardId
+      readonly patch: CardPatch
+    }
+  | { readonly kind: 'EditSaved'; readonly result: Result<AppError, Saved> }
+  | {
+      readonly kind: 'BoardReloaded'
+      readonly result: Result<AppError, BoardData>
+    }
+  | { readonly kind: 'CardOpened'; readonly card: CardId }
+  | { readonly kind: 'CardClosed' }
+  | { readonly kind: 'PanelOpened'; readonly panel: Panel }
+  | { readonly kind: 'PanelClosed' }
+  | {
+      readonly kind: 'SiteUsersLoaded'
+      readonly result: Result<AppError, readonly Member[]>
+    }
+  /** Archive the open board and return to the board list. */
+  | { readonly kind: 'BoardArchived' }
+  | {
+      readonly kind: 'BoardArchiveSaved'
+      readonly result: Result<AppError, readonly Board[]>
+    }
+  /** Unarchive a board from the board list. */
+  | { readonly kind: 'BoardRestored'; readonly boardId: BoardId }
+  | {
+      readonly kind: 'BoardRestoreSaved'
+      readonly result: Result<AppError, Board>
+    }
   | { readonly kind: 'ErrorDismissed' }
   /** A failure the runtime caught outside an effect's own error handling. */
   | { readonly kind: 'Failed'; readonly error: AppError }
@@ -90,6 +175,75 @@ export type Msg =
 export type AppProgram = Omit<Program<void, Model, Msg>, 'view'>
 
 const none: Cmd<Msg> = Cmd.none
+
+/** `patch` without a blank `title`, which the store will refuse: it isn't shown meanwhile. */
+const shown = <P extends { readonly title?: string }>(patch: P): P => {
+  if (patch.title === undefined || patch.title.trim() !== '') return patch
+  const { title: _blank, ...rest } = patch
+  return rest as P
+}
+
+/** `patch` with its `title`, if any, trimmed. */
+const trimmed = <P extends { readonly title?: string }>(patch: P): P =>
+  patch.title === undefined ? patch : { ...patch, title: patch.title.trim() }
+
+/** `data` as it looks once `edit` is saved. */
+const applyEdit = (data: BoardData, edit: Edit): BoardData => {
+  switch (edit.entity) {
+    case 'board':
+      return edit.id === data.board.id
+        ? { ...data, board: { ...data.board, ...shown(edit.patch) } }
+        : data
+    case 'list':
+      return {
+        ...data,
+        lists: data.lists.map((l) =>
+          l.id === edit.id ? { ...l, ...shown(edit.patch) } : l
+        ),
+      }
+    case 'card':
+      return {
+        ...data,
+        cards: data.cards.map((c) =>
+          c.id === edit.id ? { ...c, ...shown(edit.patch) } : c
+        ),
+      }
+  }
+}
+
+/** `data` with the store's version of an entity in place of the one shown. */
+const replace = (data: BoardData, saved: Saved): BoardData => {
+  switch (saved.entity) {
+    case 'board':
+      return saved.value.id === data.board.id
+        ? { ...data, board: saved.value }
+        : data
+    case 'list':
+      return {
+        ...data,
+        lists: data.lists.map((l) =>
+          l.id === saved.value.id ? saved.value : l
+        ),
+      }
+    case 'card':
+      return {
+        ...data,
+        cards: data.cards.map((c) =>
+          c.id === saved.value.id ? saved.value : c
+        ),
+      }
+  }
+}
+
+/** An open card stays open only while it is shown on the board. */
+const stillOpen = (data: BoardData, card: CardId | null): CardId | null => {
+  if (card === null) return null
+  const found = data.cards.find((c) => c.id === card)
+  const list = data.lists.find((l) => l.id === found?.listId)
+  return found !== undefined && !found.archived && list?.archived === false
+    ? card
+    : null
+}
 
 /** Build the program over `env`. */
 export const appProgram = (env: AppEnv): AppProgram => {
@@ -101,11 +255,79 @@ export const appProgram = (env: AppEnv): AppProgram => {
     kind: 'BoardReady',
     result,
   })
+  const send = (edit: Edit): Cmd<Msg> =>
+    Task.attempt(
+      (result): Msg => ({ kind: 'EditSaved', result }),
+      saveEdit(env, edit)
+    )
+  const reload = (boardId: BoardId): Cmd<Msg> =>
+    Task.attempt(
+      (result): Msg => ({ kind: 'BoardReloaded', result }),
+      openBoard(env, boardId)
+    )
+
+  /**
+   * Show `edit` at once and queue it; send it now if nothing else is saving.
+   * An empty patch is ignored.
+   */
+  const enqueue = (model: BoardScreen, edit: Edit): [Model, Cmd<Msg>] => {
+    if (Object.keys(edit.patch).length === 0) return [model, none]
+    const data = applyEdit(model.data, edit)
+    return [
+      {
+        ...model,
+        data,
+        openCard: stillOpen(data, model.openCard),
+        saving: [...model.saving, edit],
+        error: null,
+      },
+      model.saving.length === 0 ? send(edit) : none,
+    ]
+  }
+
+  /**
+   * The `CardEdited` patch to queue for `card`, or `null` to ignore the
+   * request: restoring a card whose list is archived, or moving it to a list
+   * that isn't shown on this board. A move without a position goes to the end
+   * of the target list.
+   */
+  const cardEdit = (
+    data: BoardData,
+    card: Card,
+    patch: CardPatch
+  ): Either<AppError, CardPatch> | null => {
+    const listOf = (id: ListId) => data.lists.find((l) => l.id === id)
+    if (patch.archived === false && listOf(card.listId)?.archived !== false)
+      return null
+    if (patch.listId === undefined || patch.listId === card.listId)
+      return Either.right<CardPatch, AppError>(withoutListId(patch))
+    const target = listOf(patch.listId)
+    if (target === undefined || target.archived) return null
+    if (patch.position !== undefined)
+      return Either.right<CardPatch, AppError>(patch)
+    return endOfList(data, target.id)
+      .mapLeft((error): AppError => ({ kind: 'Position', error }))
+      .map((position): CardPatch => ({ ...patch, position }))
+  }
 
   const init = (): [Model, Cmd<Msg>] => [
     { screen: 'loading', error: null },
     Task.attempt((result): Msg => ({ kind: 'Started', result }), start(env)),
   ]
+
+  /** The board screen for freshly loaded `data`. */
+  const boardScreen = (user: Member, data: BoardData): BoardScreen => ({
+    screen: 'board',
+    user,
+    data,
+    today: env.today(),
+    openCard: null,
+    panel: null,
+    siteUsers: null,
+    saving: [],
+    busy: false,
+    error: null,
+  })
 
   const update = (msg: Msg, model: Model): [Model, Cmd<Msg>] => {
     switch (msg.kind) {
@@ -148,19 +370,11 @@ export const appProgram = (env: AppEnv): AppProgram => {
         if (model.screen !== 'boards') return [model, none]
         return msg.result.kind === 'Err'
           ? [{ ...model, busy: false, error: msg.result.error }, none]
-          : [
-              {
-                screen: 'board',
-                user: model.user,
-                data: msg.result.value,
-                busy: false,
-                error: null,
-              },
-              none,
-            ]
+          : [boardScreen(model.user, msg.result.value), none]
 
       case 'BackRequested':
-        if (model.screen !== 'board' || model.busy) return [model, none]
+        if (model.screen !== 'board' || model.busy || model.saving.length > 0)
+          return [model, none]
         return [
           {
             screen: 'boards',
@@ -214,6 +428,183 @@ export const appProgram = (env: AppEnv): AppProgram => {
         return [{ ...model, data, busy: false }, none]
       }
 
+      case 'BoardEdited':
+        if (model.screen !== 'board' || model.busy) return [model, none]
+        return enqueue(model, {
+          entity: 'board',
+          id: model.data.board.id,
+          patch: trimmed(msg.patch),
+        })
+
+      case 'ListEdited':
+        if (model.screen !== 'board' || model.busy) return [model, none]
+        if (!model.data.lists.some((l) => l.id === msg.list))
+          return [model, none]
+        return enqueue(model, {
+          entity: 'list',
+          id: msg.list,
+          patch: trimmed(msg.patch),
+        })
+
+      case 'CardEdited': {
+        if (model.screen !== 'board' || model.busy) return [model, none]
+        const card = model.data.cards.find((c) => c.id === msg.card)
+        if (card === undefined) return [model, none]
+        const patch = cardEdit(model.data, card, trimmed(msg.patch))
+        if (patch === null) return [model, none]
+        return patch.fold(
+          (error): [Model, Cmd<Msg>] => [{ ...model, error }, none],
+          (value) =>
+            enqueue(model, { entity: 'card', id: card.id, patch: value })
+        )
+      }
+
+      case 'EditSaved': {
+        if (model.screen !== 'board' || model.saving.length === 0)
+          return [model, none]
+        if (msg.result.kind === 'Err')
+          return [
+            { ...model, saving: [], busy: true, error: msg.result.error },
+            reload(model.data.board.id),
+          ]
+        const rest = model.saving.slice(1)
+        const data = rest.reduce(
+          applyEdit,
+          replace(model.data, msg.result.value)
+        )
+        const next = rest[0]
+        return [
+          {
+            ...model,
+            data,
+            openCard: stillOpen(data, model.openCard),
+            saving: rest,
+          },
+          next === undefined ? none : send(next),
+        ]
+      }
+
+      case 'BoardReloaded': {
+        if (model.screen !== 'board') return [model, none]
+        if (msg.result.kind === 'Err')
+          return [{ ...model, busy: false, error: msg.result.error }, none]
+        const data = msg.result.value
+        if (data.board.id !== model.data.board.id)
+          return [{ ...model, busy: false }, none]
+        return [
+          {
+            ...model,
+            data,
+            today: env.today(),
+            openCard: stillOpen(data, model.openCard),
+            busy: false,
+          },
+          none,
+        ]
+      }
+
+      case 'CardOpened':
+        if (model.screen !== 'board') return [model, none]
+        return [
+          {
+            ...model,
+            openCard: stillOpen(model.data, msg.card),
+            panel: null,
+          },
+          none,
+        ]
+
+      case 'CardClosed':
+        if (model.screen !== 'board') return [model, none]
+        return [{ ...model, openCard: null }, none]
+
+      case 'PanelOpened': {
+        if (model.screen !== 'board') return [model, none]
+        const opened: BoardScreen = {
+          ...model,
+          panel: msg.panel,
+          openCard: null,
+        }
+        if (msg.panel !== 'members' || model.siteUsers !== null)
+          return [opened, none]
+        return [
+          { ...opened, siteUsers: 'loading' },
+          Task.attempt(
+            (result): Msg => ({ kind: 'SiteUsersLoaded', result }),
+            loadSiteUsers(env)
+          ),
+        ]
+      }
+
+      case 'PanelClosed':
+        if (model.screen !== 'board') return [model, none]
+        return [{ ...model, panel: null }, none]
+
+      case 'SiteUsersLoaded':
+        if (model.screen !== 'board' || model.siteUsers !== 'loading')
+          return [model, none]
+        return msg.result.kind === 'Err'
+          ? [{ ...model, siteUsers: null, error: msg.result.error }, none]
+          : [{ ...model, siteUsers: msg.result.value }, none]
+
+      case 'BoardArchived':
+        if (model.screen !== 'board' || model.busy || model.saving.length > 0)
+          return [model, none]
+        return [
+          { ...model, busy: true, error: null },
+          Task.attempt(
+            (result): Msg => ({ kind: 'BoardArchiveSaved', result }),
+            archiveBoard(env, model.data.board.id)
+          ),
+        ]
+
+      case 'BoardArchiveSaved':
+        if (model.screen !== 'board') return [model, none]
+        return msg.result.kind === 'Err'
+          ? [{ ...model, busy: false, error: msg.result.error }, none]
+          : [
+              {
+                screen: 'boards',
+                user: model.user,
+                boards: msg.result.value,
+                busy: false,
+                error: null,
+              },
+              none,
+            ]
+
+      case 'BoardRestored':
+        if (model.screen !== 'boards' || model.busy) return [model, none]
+        return [
+          {
+            ...model,
+            boards: model.boards.map((b) =>
+              b.id === msg.boardId ? { ...b, archived: false } : b
+            ),
+            busy: true,
+            error: null,
+          },
+          Task.attempt(
+            (result): Msg => ({ kind: 'BoardRestoreSaved', result }),
+            restoreBoard(env, msg.boardId)
+          ),
+        ]
+
+      case 'BoardRestoreSaved': {
+        if (model.screen !== 'boards') return [model, none]
+        if (msg.result.kind === 'Err')
+          return [{ ...model, error: msg.result.error }, loadBoards]
+        const saved = msg.result.value
+        return [
+          {
+            ...model,
+            boards: model.boards.map((b) => (b.id === saved.id ? saved : b)),
+            busy: false,
+          },
+          none,
+        ]
+      }
+
       case 'ErrorDismissed':
         return [{ ...model, error: null }, none]
 
@@ -228,4 +619,11 @@ export const appProgram = (env: AppEnv): AppProgram => {
   }
 
   return { init, update, subscriptions: () => Sub.none }
+}
+
+/** `patch` without its `listId`: it names the card's own list, so nothing moves. */
+const withoutListId = (patch: CardPatch): CardPatch => {
+  if (patch.listId === undefined) return patch
+  const { listId: _same, ...rest } = patch
+  return rest
 }

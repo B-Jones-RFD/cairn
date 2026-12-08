@@ -34,6 +34,11 @@ import { checkDue, checkPosition, checkTitle, invalid } from './checks.js'
 export type MemoryStoreOptions = {
   /** Who `currentUser` returns, and who becomes each new board's first member. */
   readonly user: Member
+  /**
+   * The other people `siteUsers` returns, besides `user`. Defaults to none.
+   * A person with the same `userId` as `user` is left out.
+   */
+  readonly users?: readonly Member[]
   /** Physical time in milliseconds. Defaults to `Date.now`. */
   readonly now?: () => number
 }
@@ -70,8 +75,13 @@ const newest = (stamps: readonly string[], fallback: string): string =>
 /** A new, empty in-memory store. */
 export const memoryStore = ({
   user,
+  users = [],
   now = Date.now,
 }: MemoryStoreOptions): BoardStore => {
+  const everyone: readonly Member[] = [
+    user,
+    ...users.filter((u) => u.userId !== user.userId),
+  ].sort((a, b) => a.name.localeCompare(b.name))
   const boards = new Map<BoardId, Board>()
   const lists = new Map<ListId, CardList>()
   const cards = new Map<CardId, Card>()
@@ -115,6 +125,8 @@ export const memoryStore = ({
 
   return {
     currentUser: () => defer(() => ok(user)),
+
+    siteUsers: () => defer(() => ok(everyone)),
 
     listBoards: () =>
       defer(() => ok([...boards.values()].sort((a, b) => a.id - b.id))),

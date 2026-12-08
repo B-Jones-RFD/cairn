@@ -104,3 +104,54 @@ export const endOfList = (
     last(data.cards.filter((c) => c.listId === listId).map((c) => c.position)),
     null
   )
+
+/** The board's archived lists, in position order. */
+export const archivedLists = (data: BoardData): readonly CardList[] =>
+  data.lists.filter((l) => l.archived).sort(byPosition)
+
+/** A list and some of its cards. */
+export type CardGroup = {
+  readonly list: CardList
+  readonly cards: readonly Card[]
+}
+
+/**
+ * The board's archived cards, grouped by list, archived lists included. Groups
+ * follow list position and leave out lists with no archived cards; each
+ * group's cards are in position order. A card whose list isn't in `data` is
+ * left out.
+ */
+export const archivedCards = (data: BoardData): readonly CardGroup[] =>
+  [...data.lists].sort(byPosition).flatMap((list) => {
+    const cards = data.cards
+      .filter((c) => c.listId === list.id && c.archived)
+      .sort(byPosition)
+    return cards.length === 0 ? [] : [{ list, cards }]
+  })
+
+/**
+ * Whether `card` is past due: it has a due date before `today` (a local
+ * `YYYY-MM-DD` date) and isn't archived. ISO dates compare as strings.
+ */
+export const isOverdue = (card: Card, today: string): boolean =>
+  card.due !== null && card.due < today && !card.archived
+
+/**
+ * Up to two capital letters for a member's avatar, from `name`: the first
+ * letters of the first and last words ("Ann Lee" → "AL"), with a
+ * "Last, First" name read as "First Last" ("Herndon, Chris" → "CH"). A single
+ * word gives its first letter; a blank name gives the email's first letter.
+ */
+export const initials = (member: Member): string => {
+  const [last = '', first = ''] = member.name.includes(',')
+    ? member.name.split(',', 2)
+    : ['', member.name]
+  const words = `${first} ${last}`.trim().split(/\s+/).filter(Boolean)
+  // One code point, even where uppercasing makes two ('ß' → 'SS').
+  const letter = (word: string | undefined): string =>
+    Array.from(Array.from(word ?? '')[0]?.toUpperCase() ?? '')[0] ?? ''
+  if (words.length === 0) return letter(member.email)
+  return words.length === 1
+    ? letter(words[0])
+    : letter(words[0]) + letter(words[words.length - 1])
+}

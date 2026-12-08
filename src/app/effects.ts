@@ -8,7 +8,9 @@
  * with the error; `Task.fromPromise` turns that stop back into an `Err`.
  *
  * Creates are not optimistic: a task resolves with what the store returned,
- * and only then does the program show it.
+ * and only then does the program show it. Edits are: the program shows an
+ * {@link Edit} at once, and {@link saveEdit} returns the store's version to
+ * replace it with.
  *
  * @module
  */
@@ -24,9 +26,14 @@ import {
   type CardList,
   type Member,
 } from '../domain/board.js'
-import type { BoardId, ListId } from '../domain/ids.js'
+import type { BoardId, CardId, ListId } from '../domain/ids.js'
 import { text } from '../domain/json.js'
-import type { StoreResult } from '../store/board-store.port.js'
+import type {
+  BoardPatch,
+  CardPatch,
+  ListPatch,
+  StoreResult,
+} from '../store/board-store.port.js'
 import type { AppEnv } from './env.js'
 import type { AppError } from './errors.js'
 
@@ -141,3 +148,70 @@ export const addCard = (
       })
     )
   })
+
+/** One change to one board, list or card: a field patch for its `update*`. */
+export type Edit =
+  | {
+      readonly entity: 'board'
+      readonly id: BoardId
+      readonly patch: BoardPatch
+    }
+  | {
+      readonly entity: 'list'
+      readonly id: ListId
+      readonly patch: ListPatch
+    }
+  | {
+      readonly entity: 'card'
+      readonly id: CardId
+      readonly patch: CardPatch
+    }
+
+/** What the store returned for an {@link Edit}: the entity as it now is. */
+export type Saved =
+  | { readonly entity: 'board'; readonly value: Board }
+  | { readonly entity: 'list'; readonly value: CardList }
+  | { readonly entity: 'card'; readonly value: Card }
+
+/**
+ * Send `edit` to the store as it is: titles aren't checked here, so a blank
+ * one gets the store's own `invalid` error.
+ */
+export const saveEdit = (env: AppEnv, edit: Edit): Task<AppError, Saved> =>
+  task(async (): Promise<Saved> => {
+    switch (edit.entity) {
+      case 'board':
+        return {
+          entity: 'board',
+          value: await call(env.store.updateBoard(edit.id, edit.patch)),
+        }
+      case 'list':
+        return {
+          entity: 'list',
+          value: await call(env.store.updateList(edit.id, edit.patch)),
+        }
+      case 'card':
+        return {
+          entity: 'card',
+          value: await call(env.store.updateCard(edit.id, edit.patch)),
+        }
+    }
+  })
+
+/** The people who can be made members (the site's users). */
+export const loadSiteUsers = (env: AppEnv): Task<AppError, readonly Member[]> =>
+  task(() => call(env.store.siteUsers()))
+
+/** Archive board `id`, then list the boards to return to. */
+export const archiveBoard = (
+  env: AppEnv,
+  id: BoardId
+): Task<AppError, readonly Board[]> =>
+  task(async () => {
+    await call(env.store.updateBoard(id, { archived: true }))
+    return call(env.store.listBoards())
+  })
+
+/** Unarchive board `id`. */
+export const restoreBoard = (env: AppEnv, id: BoardId): Task<AppError, Board> =>
+  task(() => call(env.store.updateBoard(id, { archived: false })))

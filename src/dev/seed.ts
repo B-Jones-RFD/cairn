@@ -1,5 +1,5 @@
 /**
- * Sample data for `pnpm dev`: a signed-in person and a few boards, written
+ * Sample data for `pnpm dev`: a signed-in person, the site's other users and a few boards, written
  * through the store port so every id and `modified` comes from the store.
  *
  * @module
@@ -27,6 +27,30 @@ const bo: Member = {
   name: 'Bo Park',
 }
 
+/**
+ * The site's other users in `pnpm dev`, for the member picker: pass them to
+ * `memoryStore` as `users`. One has a "Last, First" display name, as
+ * directory-synced accounts often do.
+ */
+export const devSiteUsers: readonly Member[] = [
+  bo,
+  {
+    userId: 15,
+    email: MemberId('cy.diaz@example.com'),
+    name: 'Cy Diaz',
+  },
+  {
+    userId: 21,
+    email: MemberId('dee.ito@example.com'),
+    name: 'Ito, Dee',
+  },
+  {
+    userId: 30,
+    email: MemberId('eli.okafor@example.com'),
+    name: 'Eli Okafor',
+  },
+]
+
 /** Carries a store error out of the seeding steps. */
 class Stop {
   constructor(readonly error: StoreError) {}
@@ -42,8 +66,10 @@ const step = async <A>(io: StoreResult<A>): Promise<A> =>
   )
 
 /**
- * Fill `store` with sample boards: one with lists, cards and a second member,
- * an empty one, and an archived one that the board list hides.
+ * Fill `store` with sample boards: one with lists, cards (overdue, due later,
+ * assigned, archived) and a second member, plus an archived list; an empty
+ * board; and an archived board that the board list keeps under **Archived
+ * boards**.
  */
 export const seed = (store: BoardStore): StoreResult<void> =>
   AsyncIO.from(async (): Promise<Either<StoreError, void>> => {
@@ -69,9 +95,38 @@ export const seed = (store: BoardStore): StoreResult<void> =>
       const todo = await addList(launch.id, 'To do', 'V')
       const doing = await addList(launch.id, 'Doing', 'k')
       await addList(launch.id, 'Done', 't')
-      await addCard(launch.id, todo.id, 'Write release notes', 'V')
-      await addCard(launch.id, todo.id, 'Book the launch room', 'k')
-      await addCard(launch.id, doing.id, 'Update the help pages', 'V')
+      const parked = await addList(launch.id, 'Parked', 'w')
+      const notes = await addCard(
+        launch.id,
+        todo.id,
+        'Write release notes',
+        'V'
+      )
+      await step(
+        store.updateCard(notes.id, {
+          description: 'One page: what’s new, what changed, known issues.',
+          assignees: [devUser, bo],
+          due: '2026-03-20',
+        })
+      )
+      const room = await addCard(
+        launch.id,
+        todo.id,
+        'Book the launch room',
+        'k'
+      )
+      await step(store.updateCard(room.id, { due: '2099-04-01' }))
+      const help = await addCard(
+        launch.id,
+        doing.id,
+        'Update the help pages',
+        'V'
+      )
+      await step(store.updateCard(help.id, { assignees: [bo] }))
+      const swag = await addCard(launch.id, doing.id, 'Order stickers', 'k')
+      await step(store.updateCard(swag.id, { archived: true }))
+      await addCard(launch.id, parked.id, 'Launch video', 'V')
+      await step(store.updateList(parked.id, { archived: true }))
 
       await step(store.createBoard({ title: 'Team admin' }))
 

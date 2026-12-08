@@ -1,5 +1,6 @@
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import { Cmd, runCmd } from '@b-jones-rfd/tea-set'
+import { localDate } from '../../src/app/env.js'
 import { describe, expect, it } from 'vitest'
 import type { AppEnv } from '../../src/app/env.js'
 import {
@@ -11,11 +12,18 @@ import {
 import {
   cardsInList,
   visibleLists,
+  type BoardData,
   type Member,
 } from '../../src/domain/board.js'
-import { BoardId, MemberId } from '../../src/domain/ids.js'
+import {
+  BoardId,
+  MemberId,
+  type CardId,
+  type ListId,
+} from '../../src/domain/ids.js'
 import type {
   BoardStore,
+  CardPatch,
   StoreError,
 } from '../../src/store/board-store.port.js'
 import { memoryStore } from '../../src/store/memory-store.js'
@@ -38,8 +46,11 @@ const fresh = (): BoardStore => {
   return memoryStore({ user: ann, now: () => (t += 1000) })
 }
 
+/** The fixed "today" every test runs on. */
+const TODAY = '2026-12-08'
+
 const app = (store: BoardStore = fresh()): App => {
-  const env: AppEnv = { store }
+  const env: AppEnv = { store, today: () => TODAY }
   return {
     program: appProgram(env),
     store,
@@ -236,5 +247,406 @@ describe('on a board', () => {
     )
     expect(model).toBe(busy)
     expect(cmd).toEqual(Cmd.none)
+  })
+})
+
+const bo: Member = {
+  userId: 12,
+  email: MemberId('bo@example.com'),
+  name: 'Bo',
+}
+const cy: Member = {
+  userId: 15,
+  email: MemberId('cy@example.com'),
+  name: 'Cy',
+}
+
+/** A store with Bo and Cy as the site's other users. */
+const peopled = (): BoardStore => {
+  let t = Date.UTC(2026, 11, 8)
+  return memoryStore({ user: ann, users: [bo, cy], now: () => (t += 1000) })
+}
+
+/**
+ * A store whose next `update*` call fails with `offline`, once `failNext` is
+ * set; every other call passes through.
+ */
+const flaky = (inner: BoardStore = peopled()) => {
+  let failNext = false
+  const maybe =
+    <A extends unknown[], R>(f: (...args: A) => R): ((...args: A) => R) =>
+    (...args) => {
+      if (!failNext) return f(...args)
+      failNext = false
+      return AsyncIO.of(Either.left<StoreError, never>(offline)) as unknown as R
+    }
+  const store: BoardStore = {
+    ...inner,
+    updateBoard: maybe(inner.updateBoard),
+    updateList: maybe(inner.updateList),
+    updateCard: maybe(inner.updateCard),
+  }
+  return { store, failNextUpdate: () => void (failNext = true) }
+}
+
+/** A store that counts its `siteUsers` calls. */
+const counting = (inner: BoardStore = peopled()) => {
+  const calls = { siteUsers: 0 }
+  const store: BoardStore = {
+    ...inner,
+    siteUsers: () => {
+      calls.siteUsers += 1
+      return inner.siteUsers()
+    },
+  }
+  return { store, calls }
+}
+
+/** The board as the store holds it now. */
+const stored = async (a: App): Promise<BoardData> =>
+  (await a.store.loadBoard(screen(a, 'board').data.board.id).run()).getOrElse(
+    (error) => {
+      throw new Error(JSON.stringify(error))
+    }
+  )
+
+/**
+ * Launch on `store` and open a board with lists "To do" and "Done", and cards
+ * "One" and "Two" in "To do".
+ */
+const editing = async (store: BoardStore = peopled()) => {
+  const a = await launch(app(store))
+  await send(a, { kind: 'CreateRequested', title: 'Plans' })
+  await send(a, { kind: 'ListAdded', title: 'To do' })
+  await send(a, { kind: 'ListAdded', title: 'Done' })
+  const [todo, done] = visibleLists(screen(a, 'board').data).map((l) => l.id)
+  if (todo === undefined || done === undefined) throw new Error('no lists')
+  await send(a, { kind: 'CardAdded', list: todo, title: 'One' })
+  await send(a, { kind: 'CardAdded', list: todo, title: 'Two' })
+  const [one, two] = cardsInList(screen(a, 'board').data, todo).map((c) => c.id)
+  if (one === undefined || two === undefined) throw new Error('no cards')
+  return { a, todo, done, one, two }
+}
+
+const cardOf = (a: App, id: CardId) => {
+  const card = screen(a, 'board').data.cards.find((c) => c.id === id)
+  if (card === undefined) throw new Error(`no card ${id}`)
+  return card
+}
+
+const listOf = (a: App, id: ListId) => {
+  const list = screen(a, 'board').data.lists.find((l) => l.id === id)
+  if (list === undefined) throw new Error(`no list ${id}`)
+  return list
+}
+
+describe('editing a board', () => {
+  it('renames the board and a list, and the model holds what the store saved', async () => {
+    const { a, todo } = await editing()
+    await send(a, {
+      kind: 'BoardEdited',
+      patch: { title: ' Launch ', description: 'April' },
+    })
+    await send(a, { kind: 'ListEdited', list: todo, patch: { title: 'Next' } })
+    const model = screen(a, 'board')
+    expect(model.data.board).toMatchObject({
+      title: 'Launch',
+      description: 'April',
+    })
+    expect(listOf(a, todo).title).toBe('Next')
+    expect(model.saving).toEqual([])
+    expect(model.error).toBe(null)
+    expect(await stored(a)).toEqual(model.data)
+  })
+
+  it('does not save a blank title, and shows the store’s invalid message', async () => {
+    const { a, todo } = await editing()
+    await send(a, { kind: 'BoardEdited', patch: { title: '   ' } })
+    let model = screen(a, 'board')
+    expect(model.data.board.title).toBe('Plans')
+    expect(model.error).toEqual({
+      kind: 'Store',
+      error: { kind: 'invalid', message: 'title is blank' },
+    })
+
+    await send(a, { kind: 'ListEdited', list: todo, patch: { title: '' } })
+    model = screen(a, 'board')
+    expect(listOf(a, todo).title).toBe('To do')
+    expect(model.error).toMatchObject({
+      kind: 'Store',
+      error: { kind: 'invalid' },
+    })
+    expect(model.busy).toBe(false)
+    expect(await stored(a)).toEqual(model.data)
+  })
+
+  it('shows an edit at once and keeps a later edit while an earlier one saves', async () => {
+    const { a, one } = await editing()
+    const [first, sendFirst] = a.program.update(
+      { kind: 'CardEdited', card: one, patch: { title: 'Uno' } },
+      a.model
+    )
+    expect(cardOf({ ...a, model: first }, one).title).toBe('Uno')
+    const [second, sendNone] = a.program.update(
+      { kind: 'CardEdited', card: one, patch: { due: '2027-01-15' } },
+      first
+    )
+    expect(sendNone).toEqual(Cmd.none)
+    a.model = second
+
+    // The first save comes back without the second edit; it stays on screen.
+    const [saved] = await runCmd(sendFirst)
+    if (saved === undefined) throw new Error('no message')
+    const [afterFirst, sendSecond] = a.program.update(saved, a.model)
+    a.model = afterFirst
+    expect(cardOf(a, one)).toMatchObject({ title: 'Uno', due: '2027-01-15' })
+    expect(screen(a, 'board').saving).toHaveLength(1)
+
+    await settle(a, sendSecond)
+    expect(screen(a, 'board').saving).toEqual([])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+})
+
+describe('editing a card', () => {
+  it('saves each field on its own, and the model holds the store’s version', async () => {
+    const { a, one } = await editing()
+    const patches: CardPatch[] = [
+      { title: 'Book the room' },
+      { description: 'Ground floor' },
+      { assignees: [ann] },
+      { due: '2027-01-15' },
+      { due: null },
+    ]
+    for (const patch of patches) {
+      const before = cardOf(a, one)
+      await send(a, { kind: 'CardEdited', card: one, patch })
+      const after = cardOf(a, one)
+      expect(after).toEqual({ ...before, ...patch, modified: after.modified })
+      expect(Date.parse(after.modified)).toBeGreaterThan(
+        Date.parse(before.modified)
+      )
+    }
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('moves a card to the end of another list', async () => {
+    const { a, todo, done, one } = await editing()
+    await send(a, { kind: 'CardAdded', list: done, title: 'Old' })
+    await send(a, { kind: 'CardEdited', card: one, patch: { listId: done } })
+    expect(titles(a)).toEqual([
+      { title: 'To do', cards: ['Two'] },
+      { title: 'Done', cards: ['Old', 'One'] },
+    ])
+    expect(cardOf(a, one).listId).toBe(done)
+    expect(cardOf(a, one).listId).not.toBe(todo)
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('ignores a move to an archived list or to the card’s own list', async () => {
+    const { a, todo, done, one } = await editing()
+    await send(a, { kind: 'ListEdited', list: done, patch: { archived: true } })
+    const before = screen(a, 'board')
+    await send(a, { kind: 'CardEdited', card: one, patch: { listId: done } })
+    await send(a, { kind: 'CardEdited', card: one, patch: { listId: todo } })
+    expect(a.model).toBe(before)
+  })
+
+  it('opens and closes a card, and closes it when it is archived', async () => {
+    const { a, one } = await editing()
+    await send(a, { kind: 'CardOpened', card: one })
+    expect(screen(a, 'board').openCard).toBe(one)
+    await send(a, { kind: 'CardClosed' })
+    expect(screen(a, 'board').openCard).toBe(null)
+
+    await send(a, { kind: 'CardOpened', card: one })
+    await send(a, { kind: 'CardEdited', card: one, patch: { archived: true } })
+    expect(screen(a, 'board').openCard).toBe(null)
+  })
+})
+
+describe('archiving and restoring', () => {
+  it('archives and restores a card', async () => {
+    const { a, todo, one } = await editing()
+    await send(a, { kind: 'CardEdited', card: one, patch: { archived: true } })
+    expect(
+      cardsInList(screen(a, 'board').data, todo).map((c) => c.id)
+    ).not.toContain(one)
+    expect(cardOf(a, one).archived).toBe(true)
+
+    await send(a, { kind: 'CardEdited', card: one, patch: { archived: false } })
+    expect(titles(a)[0]).toEqual({ title: 'To do', cards: ['One', 'Two'] })
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('archives a list with its cards hidden, and restores it with its unarchived cards', async () => {
+    const { a, todo, one } = await editing()
+    await send(a, { kind: 'CardEdited', card: one, patch: { archived: true } })
+    await send(a, { kind: 'ListEdited', list: todo, patch: { archived: true } })
+    expect(titles(a)).toEqual([{ title: 'Done', cards: [] }])
+    expect(cardOf(a, one).archived).toBe(true)
+
+    await send(a, {
+      kind: 'ListEdited',
+      list: todo,
+      patch: { archived: false },
+    })
+    expect(titles(a)).toEqual([
+      { title: 'To do', cards: ['Two'] },
+      { title: 'Done', cards: [] },
+    ])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('does not restore a card whose list is archived', async () => {
+    const { a, todo, one } = await editing()
+    await send(a, { kind: 'CardEdited', card: one, patch: { archived: true } })
+    await send(a, { kind: 'ListEdited', list: todo, patch: { archived: true } })
+    const before = screen(a, 'board')
+    await send(a, { kind: 'CardEdited', card: one, patch: { archived: false } })
+    expect(a.model).toBe(before)
+    expect((await stored(a)).cards.find((c) => c.id === one)?.archived).toBe(
+      true
+    )
+  })
+
+  it('archives a board from the board screen and restores it from the board list', async () => {
+    const { a } = await editing()
+    const boardId = screen(a, 'board').data.board.id
+    await send(a, { kind: 'BoardArchived' })
+    let boards = screen(a, 'boards').boards
+    expect(boards.find((b) => b.id === boardId)?.archived).toBe(true)
+
+    await send(a, { kind: 'BoardRestored', boardId })
+    const model = screen(a, 'boards')
+    expect(model.busy).toBe(false)
+    expect(model.error).toBe(null)
+    boards = model.boards
+    expect(boards.find((b) => b.id === boardId)?.archived).toBe(false)
+    const listed = (await a.store.listBoards().run()).getOrElse(() => [])
+    expect(listed).toEqual(boards)
+  })
+
+  it('reloads the board list when restoring a board fails', async () => {
+    const { store, failNextUpdate } = flaky()
+    const { a } = await editing(store)
+    const boardId = screen(a, 'board').data.board.id
+    await send(a, { kind: 'BoardArchived' })
+    failNextUpdate()
+    await send(a, { kind: 'BoardRestored', boardId })
+    const model = screen(a, 'boards')
+    expect(model.error).toEqual({ kind: 'Store', error: offline })
+    expect(model.busy).toBe(false)
+    expect(model.boards.find((b) => b.id === boardId)?.archived).toBe(true)
+  })
+})
+
+describe('members', () => {
+  it('adds and removes a member', async () => {
+    const { a } = await editing()
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    const model = screen(a, 'board')
+    expect(model.panel).toBe('members')
+    expect(model.siteUsers).toEqual([ann, bo, cy])
+
+    await send(a, { kind: 'BoardEdited', patch: { members: [ann, bo] } })
+    expect(screen(a, 'board').data.board.members).toEqual([ann, bo])
+    await send(a, { kind: 'BoardEdited', patch: { members: [bo] } })
+    expect(screen(a, 'board').data.board.members).toEqual([bo])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('loads the site’s users once per board, not each time the dialog opens', async () => {
+    const { store, calls } = counting()
+    const { a } = await editing(store)
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    await send(a, { kind: 'PanelClosed' })
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    expect(calls.siteUsers).toBe(1)
+
+    // Opening the board again starts over.
+    await send(a, { kind: 'BackRequested' })
+    const again = screen(a, 'boards').boards[0]
+    if (again === undefined) throw new Error('no board')
+    await send(a, { kind: 'OpenRequested', boardId: again.id })
+    expect(screen(a, 'board').siteUsers).toBe(null)
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    expect(calls.siteUsers).toBe(2)
+  })
+
+  it('shows a failure to load the site’s users, and tries again on the next open', async () => {
+    const inner = peopled()
+    let fail = true
+    const store: BoardStore = {
+      ...inner,
+      siteUsers: () =>
+        fail
+          ? AsyncIO.of(Either.left<StoreError, never>(offline))
+          : inner.siteUsers(),
+    }
+    const { a } = await editing(store)
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    expect(screen(a, 'board')).toMatchObject({
+      siteUsers: null,
+      error: { kind: 'Store', error: offline },
+    })
+    fail = false
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    expect(screen(a, 'board').siteUsers).toEqual([ann, bo, cy])
+  })
+})
+
+describe('when an edit fails', () => {
+  it('shows the banner and reloads the board', async () => {
+    const { store, failNextUpdate } = flaky()
+    const { a, one } = await editing(store)
+    failNextUpdate()
+    await send(a, { kind: 'CardEdited', card: one, patch: { title: 'Lost' } })
+    const model = screen(a, 'board')
+    expect(model.error).toEqual({ kind: 'Store', error: offline })
+    expect(model.busy).toBe(false)
+    expect(model.saving).toEqual([])
+    expect(cardOf(a, one).title).toBe('One')
+    expect(await stored(a)).toEqual(model.data)
+  })
+
+  it('drops the edits still queued behind the failed one', async () => {
+    const { store, failNextUpdate } = flaky()
+    const { a, one, two } = await editing(store)
+    failNextUpdate()
+    const [first, cmd] = a.program.update(
+      { kind: 'CardEdited', card: one, patch: { title: 'Lost' } },
+      a.model
+    )
+    const [second] = a.program.update(
+      { kind: 'CardEdited', card: two, patch: { title: 'Also lost' } },
+      first
+    )
+    a.model = second
+    await settle(a, cmd)
+    expect(titles(a)[0]).toEqual({ title: 'To do', cards: ['One', 'Two'] })
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('does not leave the board while edits are saving', async () => {
+    const { a, one } = await editing()
+    const [saving] = a.program.update(
+      { kind: 'CardEdited', card: one, patch: { title: 'Uno' } },
+      a.model
+    )
+    const [model, cmd] = a.program.update({ kind: 'BackRequested' }, saving)
+    expect(model).toBe(saving)
+    expect(cmd).toEqual(Cmd.none)
+  })
+})
+
+describe('today', () => {
+  it('comes from the env, so overdue marks can be tested', async () => {
+    const { a } = await editing()
+    expect(screen(a, 'board').today).toBe(TODAY)
+  })
+
+  it('localDate gives the local calendar date', () => {
+    expect(localDate(new Date(2027, 0, 5, 23, 59))).toBe('2027-01-05')
   })
 })

@@ -9,7 +9,9 @@
  * the injected clock, `$select` and `$expand` shape what comes back (an
  * unset field reads as `null`), `$filter` understands `<field> eq <number>`
  * and `<field> ge datetime'…'` joined by `and`, and `$top` pages with an
- * absolute `odata.nextLink`. An expanded multi-person field with nobody set is
+ * absolute `odata.nextLink`. `_api/web/siteusers` honours the same `$filter`
+ * (with `true`/`false` literals too) over each user's `PrincipalType` and
+ * `IsHiddenInUI`. An expanded multi-person field with nobody set is
  * left out, with only `<Field>Id: []` and `<Field>StringId: []` in its place,
  * as the dev site does.
  *
@@ -46,12 +48,18 @@ export type FakeList = {
   lastItemId: number
 }
 
-/** A site user, as `_api/web/currentuser` and expanded person fields show them. */
+/**
+ * A site user, as `_api/web/currentuser`, `_api/web/siteusers` and expanded
+ * person fields show them. `PrincipalType` defaults to 1 (a user; groups are
+ * 4 and up) and `IsHiddenInUI` to `false`.
+ */
 export type FakeUser = {
   Id: number
   Title: string
   Email: string
   LoginName: string
+  PrincipalType?: number
+  IsHiddenInUI?: boolean
 }
 
 /** One write the fake received. */
@@ -119,14 +127,21 @@ const wholeSeconds = (ms: number): string =>
   `${new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19)}Z`
 
 /** Whether `item` passes `filter`, or `null` if the fake can't read it. */
-const matches = (item: FakeItem, filter: string): boolean | null => {
+const matches = (
+  item: Readonly<Record<string, unknown>>,
+  filter: string
+): boolean | null => {
   for (const clause of filter.split(' and ')) {
-    const m = /^(\w+) (eq|ge) (?:datetime'([^']+)'|(\d+))$/.exec(clause.trim())
+    const m = /^(\w+) (eq|ge) (?:datetime'([^']+)'|(\d+)|(true|false))$/.exec(
+      clause.trim()
+    )
     if (m === null) return null
-    const [, name = '', op, date, num] = m
+    const [, name = '', op, date, num, bool] = m
     const value = item[name]
     if (op === 'eq' && num !== undefined) {
       if (value !== Number(num)) return false
+    } else if (op === 'eq' && bool !== undefined) {
+      if (value !== (bool === 'true')) return false
     } else if (op === 'ge' && date !== undefined) {
       if (typeof value !== 'string' || Date.parse(value) < Date.parse(date))
         return false
@@ -191,6 +206,14 @@ export const fakeSite = ({
 
   const byTitle = (title: string): FakeList | undefined =>
     site.lists.find((l) => l.Title.toLowerCase() === title.toLowerCase())
+
+  /** A site user as `currentuser` and `siteusers` return them. */
+  const userView = ({ Id, Title, Email, LoginName }: FakeUser) => ({
+    Id,
+    Title,
+    Email,
+    LoginName,
+  })
 
   /** A person as `$expand` shows them, with the `subs` selected. */
   const personView = (userId: unknown, subs: readonly string[]) => {
@@ -338,7 +361,22 @@ export const fakeSite = ({
     if (verb === 'GET') {
       if (path.startsWith('_api/web/currentuser')) {
         const me = site.users.find((u) => u.Id === site.currentUserId)
-        return me === undefined ? notFound(path) : ok({ ...me })
+        return me === undefined ? notFound(path) : ok(userView(me))
+      }
+      if (path.startsWith('_api/web/siteusers')) {
+        const params = new URLSearchParams(path.split('?')[1] ?? '')
+        const filter = params.get('$filter')
+        const value = []
+        for (const user of site.users) {
+          const full = { PrincipalType: 1, IsHiddenInUI: false, ...user }
+          if (filter !== null) {
+            const pass = matches(full, filter)
+            if (pass === null) return badRequest(`can't read $filter ${filter}`)
+            if (!pass) continue
+          }
+          value.push(userView(user))
+        }
+        return ok({ value })
       }
       if (path.startsWith('_api/web?'))
         return ok({

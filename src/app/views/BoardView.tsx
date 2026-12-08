@@ -1,39 +1,104 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
-import { ArrowLeftIcon } from 'lucide-react'
+import {
+  ArchiveIcon,
+  ArrowLeftIcon,
+  EllipsisIcon,
+  UsersIcon,
+} from 'lucide-react'
+import { useState } from 'react'
 
 import { Button } from '@/app/components/ui/button'
-import type { Msg } from '@/app/program'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/app/components/ui/dropdown-menu'
+import type { BoardScreen, Msg } from '@/app/program'
+import { ArchiveBoardDialog } from '@/app/views/ArchiveBoardDialog'
+import { ArchivedPanel } from '@/app/views/ArchivedPanel'
+import { CardDialog } from '@/app/views/CardDialog'
+import { CardTile } from '@/app/views/CardTile'
+import { InlineText } from '@/app/views/InlineText'
+import { MembersDialog } from '@/app/views/MembersDialog'
 import { TextForm } from '@/app/views/TextForm'
-import { cardsInList, visibleLists, type BoardData } from '@/domain/board'
+import { cardsInList, visibleLists, type CardList } from '@/domain/board'
 
-/** One board: its lists and cards, and adding either. */
+/**
+ * One board: its header (title, description, members, archived items,
+ * archiving the board), its lists and cards, and whichever dialog is open.
+ */
 export function BoardView({
-  data,
-  busy,
+  model,
   dispatch,
 }: {
-  data: BoardData
-  busy: boolean
+  model: BoardScreen
   dispatch: Dispatch<Msg>
 }) {
+  const { data, busy, today } = model
   const { board } = data
+  const saving = model.saving.length > 0
+  const [confirming, setConfirming] = useState(false)
+  const openCard =
+    model.openCard === null
+      ? undefined
+      : data.cards.find((c) => c.id === model.openCard)
+
   return (
     <div className='flex h-full flex-col gap-4'>
-      <header className='flex items-center gap-3'>
+      <header className='flex items-start gap-3'>
         <Button
           variant='ghost'
           size='icon'
           aria-label='Back to boards'
-          disabled={busy}
+          disabled={busy || saving}
           onClick={() => dispatch({ kind: 'BackRequested' })}
         >
           <ArrowLeftIcon />
         </Button>
-        <div className='min-w-0 flex-1'>
-          <h1 className='truncate text-xl font-semibold'>{board.title}</h1>
-          <p className='truncate text-xs text-muted-foreground'>
-            {board.members.map((m) => m.name).join(', ')}
-          </p>
+        <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
+          <InlineText
+            value={board.title}
+            label='Board title'
+            disabled={busy}
+            className='text-xl font-semibold'
+            onSave={(title) =>
+              dispatch({ kind: 'BoardEdited', patch: { title } })
+            }
+          />
+          <InlineText
+            value={board.description}
+            label='Board description'
+            placeholder='Add a description'
+            disabled={busy}
+            className='text-sm text-muted-foreground'
+            onSave={(description) =>
+              dispatch({ kind: 'BoardEdited', patch: { description } })
+            }
+          />
+        </div>
+        <div className='flex items-center gap-1'>
+          <Button
+            variant='outline'
+            onClick={() => dispatch({ kind: 'PanelOpened', panel: 'members' })}
+          >
+            <UsersIcon data-icon='inline-start' />
+            Members ({board.members.length})
+          </Button>
+          <Button
+            variant='outline'
+            onClick={() => dispatch({ kind: 'PanelOpened', panel: 'archived' })}
+          >
+            <ArchiveIcon data-icon='inline-start' />
+            Archived
+          </Button>
+          <Button
+            variant='destructive'
+            disabled={busy || saving}
+            onClick={() => setConfirming(true)}
+          >
+            Archive board
+          </Button>
         </div>
       </header>
 
@@ -43,15 +108,15 @@ export function BoardView({
             key={list.id}
             className='flex w-72 shrink-0 flex-col gap-2 rounded-xl bg-muted p-3'
           >
-            <h2 className='px-1 font-medium'>{list.title}</h2>
+            <ListHeader list={list} busy={busy} dispatch={dispatch} />
             <ul className='flex flex-col gap-2'>
               {cardsInList(data, list.id).map((card) => (
-                <li
+                <CardTile
                   key={card.id}
-                  className='rounded-lg bg-card p-2 text-sm shadow-xs ring-1 ring-foreground/10'
-                >
-                  {card.title}
-                </li>
+                  card={card}
+                  today={today}
+                  dispatch={dispatch}
+                />
               ))}
             </ul>
             <TextForm
@@ -73,6 +138,94 @@ export function BoardView({
           />
         </section>
       </div>
+
+      {openCard === undefined ? null : (
+        <CardDialog
+          data={data}
+          card={openCard}
+          today={today}
+          busy={busy}
+          dispatch={dispatch}
+        />
+      )}
+      {model.panel === 'members' ? (
+        <MembersDialog
+          board={board}
+          siteUsers={model.siteUsers}
+          busy={busy}
+          dispatch={dispatch}
+        />
+      ) : null}
+      {model.panel === 'archived' ? (
+        <ArchivedPanel data={data} busy={busy} dispatch={dispatch} />
+      ) : null}
+      {confirming ? (
+        <ArchiveBoardDialog
+          title={board.title}
+          busy={busy || saving}
+          onCancel={() => setConfirming(false)}
+          onConfirm={() => {
+            setConfirming(false)
+            dispatch({ kind: 'BoardArchived' })
+          }}
+        />
+      ) : null}
+    </div>
+  )
+}
+
+/** A list's title (click to edit) and its menu. */
+function ListHeader({
+  list,
+  busy,
+  dispatch,
+}: {
+  list: CardList
+  busy: boolean
+  dispatch: Dispatch<Msg>
+}) {
+  return (
+    <div className='flex items-center gap-1'>
+      <div className='min-w-0 flex-1'>
+        <InlineText
+          value={list.title}
+          label='List title'
+          disabled={busy}
+          className='font-medium'
+          onSave={(title) =>
+            dispatch({ kind: 'ListEdited', list: list.id, patch: { title } })
+          }
+        />
+      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='icon-sm'
+              aria-label={`Actions for ${list.title}`}
+            />
+          }
+        >
+          <EllipsisIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end'>
+          <DropdownMenuItem
+            variant='destructive'
+            disabled={busy}
+            onClick={() =>
+              dispatch({
+                kind: 'ListEdited',
+                list: list.id,
+                patch: { archived: true },
+              })
+            }
+          >
+            <ArchiveIcon />
+            Archive list
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }

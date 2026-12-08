@@ -1,4 +1,6 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
+import { ChevronDownIcon, ChevronRightIcon } from 'lucide-react'
+import { useState } from 'react'
 
 import { Button } from '@/app/components/ui/button'
 import {
@@ -12,7 +14,10 @@ import type { Msg } from '@/app/program'
 import { TextForm } from '@/app/views/TextForm'
 import type { Board, Member } from '@/domain/board'
 
-/** The unarchived boards, and creating one. */
+/**
+ * The unarchived boards, creating one, and an **Archived boards** section
+ * (collapsed at first) to restore archived ones.
+ */
 export function BoardList({
   user,
   boards,
@@ -25,6 +30,8 @@ export function BoardList({
   dispatch: Dispatch<Msg>
 }) {
   const shown = boards.filter((b) => !b.archived)
+  const archived = boards.filter((b) => b.archived)
+  const [showArchived, setShowArchived] = useState(false)
   return (
     <div className='mx-auto flex w-full max-w-2xl flex-col gap-6'>
       <header className='flex items-baseline justify-between'>
@@ -80,6 +87,47 @@ export function BoardList({
           />
         </CardContent>
       </Card>
+
+      {archived.length === 0 ? null : (
+        <section className='flex flex-col gap-2'>
+          <Button
+            variant='ghost'
+            className='self-start'
+            aria-expanded={showArchived}
+            onClick={() => setShowArchived(!showArchived)}
+          >
+            {showArchived ? (
+              <ChevronDownIcon data-icon='inline-start' />
+            ) : (
+              <ChevronRightIcon data-icon='inline-start' />
+            )}
+            Archived boards ({archived.length})
+          </Button>
+          {showArchived ? (
+            <ul className='flex flex-col gap-2'>
+              {archived.map((board) => (
+                <li
+                  key={board.id}
+                  className='flex items-center justify-between gap-4 rounded-lg border border-dashed p-3'
+                >
+                  <p className='min-w-0 truncate text-muted-foreground'>
+                    {board.title}
+                  </p>
+                  <Button
+                    variant='secondary'
+                    disabled={busy}
+                    onClick={() =>
+                      dispatch({ kind: 'BoardRestored', boardId: board.id })
+                    }
+                  >
+                    Restore
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      )}
     </div>
   )
 }

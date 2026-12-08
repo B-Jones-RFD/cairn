@@ -26,7 +26,7 @@ export function App({
           dispatch={dispatch}
         />
       ) : (
-        <BoardView data={model.data} busy={model.busy} dispatch={dispatch} />
+        <BoardView model={model} dispatch={dispatch} />
       )}
     </main>
   )

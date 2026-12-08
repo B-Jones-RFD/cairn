@@ -113,6 +113,11 @@ export type BoardChanges = {
 export type BoardStore = {
   /** The signed-in person. */
   readonly currentUser: () => StoreResult<Member>
+  /**
+   * People who can be made members: the users with access to the site, the
+   * current user included, sorted by name.
+   */
+  readonly siteUsers: () => StoreResult<readonly Member[]>
   /** Every board, archived ones included. */
   readonly listBoards: () => StoreResult<readonly Board[]>
   /** A board with all its lists and cards, archived ones included. */

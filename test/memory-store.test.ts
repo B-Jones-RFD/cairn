@@ -91,6 +91,21 @@ describe('MemoryStore', () => {
     expect(updated.id).toBe(board.id)
   })
 
+  it('lists the user and the other site users once each, by name', async () => {
+    const bo: Member = {
+      userId: 12,
+      email: MemberId('bo@example.com'),
+      name: 'Bo',
+    }
+    const al: Member = {
+      userId: 3,
+      email: MemberId('al@example.com'),
+      name: 'Al',
+    }
+    const store = memoryStore({ user: ann, users: [bo, ann, al] })
+    expect(await right(store.siteUsers())).toEqual([al, ann, bo])
+  })
+
   it('refuses a cursor that is not a timestamp', async () => {
     const store = memoryStore({ user: ann })
     const board = await right(store.createBoard({ title: 'A' }))

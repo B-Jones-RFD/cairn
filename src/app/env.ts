@@ -11,4 +11,12 @@ import type { BoardStore } from '../store/board-store.port.js'
 export type AppEnv = {
   /** Where boards are read and written. */
   readonly store: BoardStore
+  /** Today's local date, `YYYY-MM-DD`: what "overdue" is measured against. */
+  readonly today: () => string
 }
+
+const pad = (n: number, width: number): string => String(n).padStart(width, '0')
+
+/** `date`'s local calendar date as `YYYY-MM-DD`. */
+export const localDate = (date: Date): string =>
+  `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1, 2)}-${pad(date.getDate(), 2)}`

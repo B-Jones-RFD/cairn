@@ -5,8 +5,9 @@ SharePoint lists as the store. There is no server of our own: the built app is s
 the site, and it reads and writes the lists through SharePoint's REST API as the signed-in person.
 
 Status: spike. The domain model, the `BoardStore` port and both adapters are tested. The app (board
-list, create a board, lists and cards) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in
-a production build. A separate setup page checks, creates and deletes the lists. Polling (`changesSince`)
+list, create a board, lists and cards; editing boards, lists and cards in place and in a card dialog,
+members, archive and restore) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
+production build. A separate setup page checks, creates and deletes the lists. Polling (`changesSince`)
 is implemented but the app doesn't call it yet.
 
 ## How work arrives
