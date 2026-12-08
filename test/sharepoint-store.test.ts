@@ -1,4 +1,4 @@
-import type { Either } from '@b-jones-rfd/func-help'
+import { AsyncIO, type Either } from '@b-jones-rfd/func-help'
 import { describe, expect, it } from 'vitest'
 import type { Member } from '../src/domain/board.js'
 import { BoardId, CardId, MemberId } from '../src/domain/ids.js'
@@ -332,6 +332,41 @@ describe('SharePointStore', () => {
     const error = await left(store.loadBoard(board.id))
     expect(error).toMatchObject({ kind: 'unavailable' })
     expect(error.kind === 'unavailable' && error.message).toContain('offline')
+  })
+
+  it('reads a card with nobody assigned, which SharePoint sends without the expansion', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board, card } = await boardWithCard(store)
+    expect(card.assignees).toEqual([])
+    const loaded = await right(store.loadBoard(board.id))
+    expect(loaded.cards[0]?.assignees).toEqual([])
+  })
+
+  it('refuses assignee ids that come without their expansion', async () => {
+    const site = cairnSite()
+    const user = await right((await opened(site.client)).currentUser())
+    const client: SpClient = {
+      ...site.client,
+      get: (path) =>
+        AsyncIO.from(async () =>
+          (await site.client.get(path).run()).map((body) => {
+            const item = body as Record<string, unknown>
+            if (Array.isArray(item['CairnAssignees'])) {
+              delete item['CairnAssignees']
+              item['CairnAssigneesId'] = [user.userId]
+            }
+            return item
+          })
+        ),
+    }
+    const store = await opened(client)
+    const { card } = await boardWithCard(await opened(site.client))
+    const error = await left(store.updateCard(card.id, { assignees: [user] }))
+    expect(error).toMatchObject({ kind: 'unavailable' })
+    expect(error.kind === 'unavailable' && error.message).toContain(
+      'CairnAssigneesId'
+    )
   })
 
   it('makes a decode failure unavailable, not a rejection', async () => {

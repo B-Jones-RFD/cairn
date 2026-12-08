@@ -9,7 +9,9 @@
  * the injected clock, `$select` and `$expand` shape what comes back (an
  * unset field reads as `null`), `$filter` understands `<field> eq <number>`
  * and `<field> ge datetime'…'` joined by `and`, and `$top` pages with an
- * absolute `odata.nextLink`.
+ * absolute `odata.nextLink`. An expanded multi-person field with nobody set is
+ * left out, with only `<Field>Id: []` and `<Field>StringId: []` in its place,
+ * as the dev site does.
  *
  * @module
  */
@@ -224,9 +226,16 @@ export const fakeSite = ({
     }
     for (const [head, picked] of subs) {
       const ids = item[`${head}Id`]
-      out[head] = Array.isArray(ids)
-        ? ids.map((u) => personView(u, picked)).filter((p) => p !== null)
-        : []
+      // As SharePoint does: with nobody set, the expanded property is left
+      // out and only the (unselected) id arrays come back.
+      if (Array.isArray(ids) && ids.length > 0)
+        out[head] = ids
+          .map((u) => personView(u, picked))
+          .filter((p) => p !== null)
+      else {
+        out[`${head}Id`] = []
+        out[`${head}StringId`] = []
+      }
     }
     return out
   }

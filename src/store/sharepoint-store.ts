@@ -34,6 +34,7 @@ import type {
 import { BoardId, CardId, ListId, MemberId } from '../domain/ids.js'
 import {
   array,
+  at,
   boolean,
   count,
   fail,
@@ -48,6 +49,7 @@ import {
   string,
   type Decoder,
   type DecodeError,
+  type Obj,
 } from '../domain/json.js'
 import {
   decodeWith,
@@ -198,9 +200,29 @@ const person: Decoder<Member> = (input, path) =>
     )
   )
 
-/** An expanded multi-person field; no value at all reads as nobody. */
-const people: Decoder<readonly Member[]> = (input, path) =>
-  input === null ? ok([]) : array(person)(input, path)
+/**
+ * Multi-person field `f` of item `o`, read through its `$expand`. When nobody
+ * is set, SharePoint leaves the expanded property out and sends only
+ * `<Field>Id: []` (and `<Field>StringId: []`), so a missing or `null`
+ * expansion reads as nobody, but only if the id field agrees (missing, `null`
+ * or empty). Ids without their expansion are a decode failure.
+ */
+const peopleOf = (
+  o: Obj,
+  f: FieldDef,
+  path: string
+): Either<DecodeError, readonly Member[]> => {
+  const where = at(path, f.internalName)
+  const expanded = o[f.internalName]
+  if (expanded !== undefined && expanded !== null)
+    return array(person)(expanded, where)
+  const ids = o[restName(f)]
+  return ids === undefined ||
+    ids === null ||
+    (Array.isArray(ids) && ids.length === 0)
+    ? ok<readonly Member[]>([])
+    : fail<readonly Member[]>(where, `expanded people for ${restName(f)}`)
+}
 
 /** `_api/web/currentuser`: `{ Id, Title, Email, LoginName }`. */
 const currentUserDecoder: Decoder<Member> = (input, path) =>
@@ -224,7 +246,7 @@ const boardDecoder: Decoder<Board> = (input, path) =>
       field(o, 'Id', id(BoardId), path),
       field(o, 'Title', string, path),
       field(o, rest(FIELDS.description), note, path),
-      field(o, name(FIELDS.members), people, path),
+      peopleOf(o, FIELDS.members, path),
       field(o, rest(FIELDS.archived), boolean, path),
       field(o, 'Modified', timestamp, path),
     ]).map(
@@ -269,7 +291,7 @@ const cardDecoder: Decoder<Card> = (input, path) =>
       field(o, 'Title', string, path),
       field(o, rest(FIELDS.description), note, path),
       field(o, rest(FIELDS.position), positionKey, path),
-      field(o, name(FIELDS.assignees), people, path),
+      peopleOf(o, FIELDS.assignees, path),
       field(o, rest(FIELDS.due), dueDate, path),
       field(o, rest(FIELDS.archived), boolean, path),
       field(o, 'Modified', timestamp, path),
