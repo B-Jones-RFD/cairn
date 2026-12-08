@@ -29,6 +29,7 @@ const theBoard: Board = {
   members: [],
   archived: false,
   modified: '2026-01-01T00:00:00.000Z',
+  version: 1,
 }
 
 const data = (
@@ -43,6 +44,7 @@ const list = (id: number, position: string, archived = false): CardList => ({
   position,
   archived,
   modified: theBoard.modified,
+  version: 1,
 })
 
 const card = (
@@ -61,6 +63,7 @@ const card = (
   due: null,
   archived,
   modified: theBoard.modified,
+  version: 1,
 })
 
 /** True when `items` are in position order, ties broken by id. */
@@ -319,28 +322,46 @@ describe('applyChanges', () => {
     ...c,
   })
   const base = data(
-    [{ ...list(1, '1'), modified: at(10) }],
-    [{ ...card(1, 1, '1'), modified: at(10) }]
+    [{ ...list(1, '1'), version: 3 }],
+    [{ ...card(1, 1, '1'), version: 3 }]
   )
 
-  it('replaces a list or card when the incoming one is newer or equal', () => {
-    const newer = { ...card(1, 1, '1'), title: 'newer', modified: at(11) }
-    const equal = { ...list(1, '1'), title: 'equal', modified: at(10) }
-    const next = applyChanges(base, changes({ lists: [equal], cards: [newer] }))
-    expect(next.lists).toEqual([equal])
-    expect(next.cards).toEqual([newer])
+  it('replaces a list or card when the incoming version is higher', () => {
+    const l = { ...list(1, '1'), title: 'higher', version: 4 }
+    const c = { ...card(1, 1, '1'), title: 'higher', version: 4 }
+    const next = applyChanges(base, changes({ lists: [l], cards: [c] }))
+    expect(next.lists).toEqual([l])
+    expect(next.cards).toEqual([c])
   })
 
-  it('keeps the model’s copy when the incoming one is older', () => {
-    const older = { ...card(1, 1, '1'), title: 'older', modified: at(9) }
-    expect(applyChanges(base, changes({ cards: [older] })).cards).toEqual(
+  it('keeps the copy shown when the incoming version is equal or lower', () => {
+    const equal = { ...card(1, 1, '1'), title: 'equal', version: 3 }
+    const lower = { ...list(1, '1'), title: 'lower', version: 2 }
+    const next = applyChanges(base, changes({ lists: [lower], cards: [equal] }))
+    expect(next).toEqual(base)
+  })
+
+  it('orders by version, not by modified', () => {
+    // Same second, lower version: the pre-save copy a poll can bring back.
+    const stale = { ...card(1, 1, '1'), title: 'stale', version: 2 }
+    expect(applyChanges(base, changes({ cards: [stale] })).cards).toEqual(
       base.cards
     )
+    // An earlier modified with a higher version still wins.
+    const later = {
+      ...card(1, 1, '1'),
+      title: 'later',
+      modified: at(-5),
+      version: 4,
+    }
+    expect(applyChanges(base, changes({ cards: [later] })).cards).toEqual([
+      later,
+    ])
   })
 
   it('adds lists and cards with unknown ids', () => {
-    const newList = { ...list(2, '2'), modified: at(12) }
-    const newCard = { ...card(5, 2, '1'), modified: at(12) }
+    const newList = list(2, '2')
+    const newCard = card(5, 2, '1')
     const next = applyChanges(
       base,
       changes({ lists: [newList], cards: [newCard] })
@@ -349,26 +370,29 @@ describe('applyChanges', () => {
     expect(next.cards.map((c) => c.id)).toEqual([1, 5])
   })
 
-  it('replaces the board when newer or equal, and ignores an older one or another board', () => {
-    const renamed = { ...theBoard, title: 'Renamed' }
-    expect(applyChanges(base, changes({ board: renamed })).board).toEqual(
-      renamed
+  it('replaces the board on a higher version, and ignores an equal or lower one or another board', () => {
+    const shown = data([], [])
+    const higher = { ...theBoard, title: 'Renamed', version: 2 }
+    expect(applyChanges(shown, changes({ board: higher })).board).toEqual(
+      higher
     )
-    const older = { ...theBoard, title: 'Old', modified: at(-1) }
-    expect(applyChanges(base, changes({ board: older })).board).toEqual(
+    const equal = { ...theBoard, title: 'Same write' }
+    expect(applyChanges(shown, changes({ board: equal })).board).toEqual(
       theBoard
     )
-    const other = { ...renamed, id: BoardId(99), modified: at(30) }
-    expect(applyChanges(base, changes({ board: other })).board).toEqual(
+    const other = { ...higher, id: BoardId(99), version: 9 }
+    expect(applyChanges(shown, changes({ board: other })).board).toEqual(
       theBoard
     )
   })
 
-  const boardAt = fc.integer({ min: 0, max: 1_000_000 }).map((ms): Board => ({
-    ...theBoard,
-    title: `B${ms}`,
-    modified: new Date(Date.UTC(2026, 0, 1) + ms).toISOString(),
-  }))
+  const boardAt = fc
+    .tuple(fc.integer({ min: 1, max: 5 }), fc.integer({ min: 0, max: 99 }))
+    .map(([v, n]): Board => ({
+      ...theBoard,
+      title: `B${v}.${n}`,
+      version: v,
+    }))
   const someData = fc
     .tuple(boardAt, cardLists, cards)
     .map(([b, ls, cs]): BoardData => ({ board: b, lists: ls, cards: cs }))
@@ -385,28 +409,67 @@ describe('applyChanges', () => {
     )
   })
 
-  it('never goes back to an older version, and loses no id', () => {
-    const time = (x: { modified: string }) => Date.parse(x.modified)
+  it('never goes back to a lower version, and loses no id', () => {
     fc.assert(
       fc.property(someData, someChanges, (d, c) => {
         const next = applyChanges(d, c)
-        expect(time(next.board)).toBeGreaterThanOrEqual(time(d.board))
+        expect(next.board.version).toBeGreaterThanOrEqual(d.board.version)
         for (const before of [...d.lists, ...c.lists]) {
           const after = next.lists.find((l) => l.id === before.id)
-          expect(after).toBeDefined()
-          if (after !== undefined)
-            expect(time(after)).toBeGreaterThanOrEqual(time(before))
+          expect(after?.version).toBeGreaterThanOrEqual(before.version)
         }
         for (const before of [...d.cards, ...c.cards]) {
           const after = next.cards.find((x) => x.id === before.id)
-          expect(after).toBeDefined()
-          if (after !== undefined)
-            expect(time(after)).toBeGreaterThanOrEqual(time(before))
+          expect(after?.version).toBeGreaterThanOrEqual(before.version)
         }
         expect(new Set(next.cards.map((x) => x.id)).size).toBe(
           next.cards.length
         )
       })
+    )
+  })
+
+  it('ends with the highest version of each item, whatever order changes arrive in', () => {
+    const highest = <T extends { id: number; version: number }>(
+      items: readonly T[]
+    ): Map<number, number> => {
+      const out = new Map<number, number>()
+      for (const x of items)
+        out.set(x.id, Math.max(out.get(x.id) ?? 0, x.version))
+      return out
+    }
+    const versions = <T extends { id: number; version: number }>(
+      items: readonly T[]
+    ): Map<number, number> => new Map(items.map((x) => [x.id, x.version]))
+    fc.assert(
+      fc.property(
+        someData,
+        fc.array(someChanges, { maxLength: 4 }).chain((bs) =>
+          fc.tuple(
+            fc.constant(bs),
+            fc.shuffledSubarray(bs, {
+              minLength: bs.length,
+              maxLength: bs.length,
+            })
+          )
+        ),
+        (d, [batches, shuffled]) => {
+          const inOrder = batches.reduce(applyChanges, d)
+          const reordered = shuffled.reduce(applyChanges, d)
+          const allLists = [d.lists, ...batches.map((c) => c.lists)].flat()
+          const allCards = [d.cards, ...batches.map((c) => c.cards)].flat()
+          for (const result of [inOrder, reordered]) {
+            expect(versions(result.lists)).toEqual(highest(allLists))
+            expect(versions(result.cards)).toEqual(highest(allCards))
+            expect(result.board.version).toBe(
+              Math.max(
+                d.board.version,
+                ...batches.map((c) => c.board?.version ?? 0)
+              )
+            )
+          }
+        }
+      )
     )
   })
 })

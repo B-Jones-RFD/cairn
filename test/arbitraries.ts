@@ -26,6 +26,9 @@ const modified = fc
   .integer({ min: 0, max: 1_000_000 })
   .map((ms) => new Date(Date.UTC(2026, 0, 1) + ms).toISOString())
 
+/** A store item version: 1 or more, from a small range so equal versions are common. */
+export const version = fc.integer({ min: 1, max: 5 })
+
 /** Lists with unique ids on {@link board}. */
 export const cardLists: fc.Arbitrary<CardList[]> = fc.uniqueArray(
   fc.record({
@@ -35,6 +38,7 @@ export const cardLists: fc.Arbitrary<CardList[]> = fc.uniqueArray(
     position,
     archived: fc.boolean(),
     modified,
+    version,
   }),
   { selector: (l) => l.id, maxLength: 20 }
 )
@@ -52,6 +56,7 @@ export const cards: fc.Arbitrary<Card[]> = fc.uniqueArray(
     due: fc.constantFrom(null, '2026-12-31', '2027-02-28'),
     archived: fc.boolean(),
     modified,
+    version,
   }),
   { selector: (c) => c.id, maxLength: 30 }
 )

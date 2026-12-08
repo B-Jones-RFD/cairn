@@ -6,7 +6,10 @@
  * The store assigns every id and every `modified` time, as SharePoint does,
  * so the app never invents either. `modified` may have whole-second
  * resolution (SharePoint's `Modified`), so two writes can share a time: it
- * never goes back, but it need not move forward. Updates are field patches: only the named
+ * never goes back, but it need not move forward. Every entity also carries
+ * the store's `version`: at least 1 when created, strictly higher after each
+ * update, so two copies of an item are ordered by `version` even within one
+ * second. Updates are field patches: only the named
  * fields change (SharePoint `MERGE` with `If-Match: *`, so the last write wins
  * per field). There is no delete: archive with `{ archived: true }`.
  *
@@ -130,8 +133,8 @@ export type BoardStore = {
    * such as the newest `modified` the app has seen), each at its newest
    * version. It may also return entities the caller has already seen (an
    * adapter can look a little behind the cursor so it misses nothing), but
-   * never an older version than one it returned before, so apply changes
-   * with "replace when `modified` is newer or equal".
+   * never a lower `version` than one it returned before, so apply changes
+   * with "replace when `version` is higher" (see `applyChanges`).
    */
   readonly changesSince: (
     boardId: BoardId,

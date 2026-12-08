@@ -11,10 +11,11 @@
  *   data (they would get the same position).
  * - **Edits** are optimistic. An `*Edited` message changes the model at once
  *   and joins the `saving` queue, which sends one edit at a time, in order.
- *   When the store answers, its version replaces the entity, and the edits
- *   still queued are laid over it again, so a slow answer never undoes a
- *   newer edit on screen. If the store fails, the banner shows the error, the
- *   queue is dropped and the board is reloaded: no per-edit undo.
+ *   When the store answers, its copy replaces the entity if its `version` is
+ *   higher than the one shown, and the edits still queued are laid over it
+ *   again, so a slow answer never undoes a newer edit on screen. If the store
+ *   fails, the banner shows the error, the queue is dropped and the board is
+ *   reloaded: no per-edit undo.
  *
  * Edits are ignored while `busy`; creates and leaving the board wait for the
  * queue to empty.
@@ -27,11 +28,13 @@
  * **Polling** brings in other people's changes while the tab is visible (see
  * `subs.ts` for the timer). Each `PollTick` starts one poll, unless one is in
  * flight or the screen is `busy`. The board list re-reads every board; a
- * board asks `changesSince` its `cursor`, merges what comes back (newer or
- * equal `modified` replaces) and lays the queued edits over it again, as a
- * save does. A failed poll never shows the banner: it counts a failure, and
- * enough of them in a row show a "retrying" note and slow the timer, until a
- * poll succeeds. A board that is no longer found returns to the board list.
+ * board asks `changesSince` its `cursor`, merges what comes back (a higher
+ * `version` replaces; an equal or lower one is ignored, so a poll read just
+ * before a save can't undo it, even in the same second) and lays the queued
+ * edits over it again, as a save does. Creates merge the same way. A failed
+ * poll never shows the banner: it counts a failure, and enough of them in a
+ * row show a "retrying" note and slow the timer, until a poll succeeds. A
+ * board that is no longer found returns to the board list.
  *
  * @module
  */
@@ -48,6 +51,7 @@ import {
   applyChanges,
   cardsInList,
   endOfList,
+  newer,
   newestModified,
   positionAt,
   visibleLists,
@@ -284,25 +288,29 @@ const applyEdit = (data: BoardData, edit: Edit): BoardData => {
   }
 }
 
-/** `data` with the store's version of an entity in place of the one shown. */
+/**
+ * `data` with the store's copy of a saved entity in place of the one shown,
+ * when the saved copy is {@link newer} (a higher `version`). A copy that a
+ * poll has already overtaken is ignored.
+ */
 const replace = (data: BoardData, saved: Saved): BoardData => {
   switch (saved.entity) {
     case 'board':
-      return saved.value.id === data.board.id
+      return saved.value.id === data.board.id && newer(saved.value, data.board)
         ? { ...data, board: saved.value }
         : data
     case 'list':
       return {
         ...data,
         lists: data.lists.map((l) =>
-          l.id === saved.value.id ? saved.value : l
+          l.id === saved.value.id && newer(saved.value, l) ? saved.value : l
         ),
       }
     case 'card':
       return {
         ...data,
         cards: data.cards.map((c) =>
-          c.id === saved.value.id ? saved.value : c
+          c.id === saved.value.id && newer(saved.value, c) ? saved.value : c
         ),
       }
   }
@@ -806,7 +814,9 @@ export const appProgram = (env: AppEnv): AppProgram => {
         return [
           {
             ...model,
-            boards: model.boards.map((b) => (b.id === saved.id ? saved : b)),
+            boards: model.boards.map((b) =>
+              b.id === saved.id && newer(saved, b) ? saved : b
+            ),
             busy: false,
           },
           none,

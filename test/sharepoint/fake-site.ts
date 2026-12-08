@@ -6,7 +6,8 @@
  *
  * Items behave as SharePoint's do, as far as the store relies on them: item
  * IDs increase per list from 1, `Modified` is stamped in whole seconds from
- * the injected clock, `$select` and `$expand` shape what comes back (an
+ * the injected clock, `owshiddenversion` starts at 1 and goes up by one on
+ * each `MERGE`, `$select` and `$expand` shape what comes back (an
  * unset field reads as `null`), `$filter` understands `<field> eq <number>`
  * and `<field> ge datetime'…'` joined by `and`, and `$top` pages with an
  * absolute `odata.nextLink`. `_api/web/siteusers` honours the same `$filter`
@@ -34,6 +35,8 @@ export type FakeField = {
 export type FakeItem = {
   Id: number
   Modified: string
+  /** The item's version: 1 on create, one more after each `MERGE`. */
+  owshiddenversion: number
   [field: string]: unknown
 }
 
@@ -323,6 +326,7 @@ export const fakeSite = ({
         ...fields,
         Id: ++list.lastItemId,
         Modified: wholeSeconds(now()),
+        owshiddenversion: 1,
       }
       list.items.push(item)
       list.ItemCount = list.items.length
@@ -332,7 +336,11 @@ export const fakeSite = ({
     if (item === undefined)
       return notFound(`Item ${itemId} does not exist in ${list.Title}`)
     if (method !== 'MERGE') return badRequest('only MERGE is faked on an item')
-    Object.assign(item, fields, { Id: item.Id, Modified: wholeSeconds(now()) })
+    Object.assign(item, fields, {
+      Id: item.Id,
+      Modified: wholeSeconds(now()),
+      owshiddenversion: item.owshiddenversion + 1,
+    })
     return ok(null)
   }
 

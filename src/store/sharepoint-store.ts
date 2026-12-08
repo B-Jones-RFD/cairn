@@ -5,6 +5,9 @@
  *
  * - Ids are the item IDs and `modified` is the item's `Modified`, as
  *   SharePoint returns it (whole seconds, so two writes can share a time).
+ * - `version` is the item's `owshiddenversion`, which SharePoint sets to 1 on
+ *   create and raises on every update, with or without list versioning. An
+ *   item read without a positive one is a decode failure.
  * - Every write is followed by a read of the item with the same `$select` and
  *   `$expand` as a load, because neither a create nor a `MERGE` returns the
  *   expanded person fields (a `MERGE` returns no body at all).
@@ -242,6 +245,19 @@ const siteUserDecoder: Decoder<Member> = (input, path) =>
     )
   )
 
+/**
+ * The built-in item field holding the item's version: 1 on create, raised by
+ * every update whether or not the list keeps versions (`_UIVersion` moves
+ * only with versioning on, so it can't be used).
+ */
+const VERSION = 'owshiddenversion'
+
+/** An item version: a positive integer. */
+const itemVersion: Decoder<number> = (input, path) =>
+  count(input, path).bind((n) =>
+    n > 0 ? ok(n) : fail<number>(path, 'item version (positive integer)')
+  )
+
 const name = (f: FieldDef): string => f.internalName
 const rest = (f: FieldDef): string => restName(f)
 
@@ -254,14 +270,24 @@ const boardDecoder: Decoder<Board> = (input, path) =>
       peopleOf(o, FIELDS.members, path),
       field(o, rest(FIELDS.archived), boolean, path),
       field(o, 'Modified', timestamp, path),
+      field(o, VERSION, itemVersion, path),
     ]).map(
-      ([boardId, title, description, members, archived, modified]): Board => ({
+      ([
+        boardId,
+        title,
+        description,
+        members,
+        archived,
+        modified,
+        version,
+      ]): Board => ({
         id: boardId,
         title,
         description,
         members,
         archived,
         modified,
+        version,
       })
     )
   )
@@ -275,14 +301,24 @@ const listDecoder: Decoder<CardList> = (input, path) =>
       field(o, rest(FIELDS.position), positionKey, path),
       field(o, rest(FIELDS.archived), boolean, path),
       field(o, 'Modified', timestamp, path),
+      field(o, VERSION, itemVersion, path),
     ]).map(
-      ([listId, boardId, title, position, archived, modified]): CardList => ({
+      ([
+        listId,
+        boardId,
+        title,
+        position,
+        archived,
+        modified,
+        version,
+      ]): CardList => ({
         id: listId,
         boardId,
         title,
         position,
         archived,
         modified,
+        version,
       })
     )
   )
@@ -300,6 +336,7 @@ const cardDecoder: Decoder<Card> = (input, path) =>
       field(o, rest(FIELDS.due), dueDate, path),
       field(o, rest(FIELDS.archived), boolean, path),
       field(o, 'Modified', timestamp, path),
+      field(o, VERSION, itemVersion, path),
     ]).map(
       ([
         cardId,
@@ -312,6 +349,7 @@ const cardDecoder: Decoder<Card> = (input, path) =>
         due,
         archived,
         modified,
+        version,
       ]): Card => ({
         id: cardId,
         boardId,
@@ -323,6 +361,7 @@ const cardDecoder: Decoder<Card> = (input, path) =>
         due,
         archived,
         modified,
+        version,
       })
     )
   )
@@ -379,6 +418,7 @@ const SHAPE: Readonly<Record<ListKey, Shape>> = {
       ...personSelect(FIELDS.members),
       rest(FIELDS.archived),
       'Modified',
+      VERSION,
     ],
     expand: name(FIELDS.members),
   },
@@ -390,6 +430,7 @@ const SHAPE: Readonly<Record<ListKey, Shape>> = {
       rest(FIELDS.position),
       rest(FIELDS.archived),
       'Modified',
+      VERSION,
     ],
   },
   cards: {
@@ -404,6 +445,7 @@ const SHAPE: Readonly<Record<ListKey, Shape>> = {
       rest(FIELDS.due),
       rest(FIELDS.archived),
       'Modified',
+      VERSION,
     ],
     expand: name(FIELDS.assignees),
   },

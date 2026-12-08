@@ -6,7 +6,9 @@
  * It behaves as SharePoint lists do: boards, lists and cards each get
  * increasing integer ids starting at 1, and every write sets `modified` from
  * the injected clock. `modified` never repeats or goes backwards, even when
- * the clock does, so `changesSince` misses nothing.
+ * the clock does, so `changesSince` misses nothing. Every item starts at
+ * `version` 1 and goes up by one on each update, as SharePoint's
+ * `owshiddenversion` does.
  *
  * Nothing persists: a reload starts empty.
  *
@@ -150,6 +152,7 @@ export const memoryStore = ({
             members: [user],
             archived: false,
             modified: stamp(),
+            version: 1,
           }
           boards.set(created.id, created)
           return created
@@ -169,6 +172,7 @@ export const memoryStore = ({
               position,
               archived: false,
               modified: stamp(),
+              version: 1,
             }
             lists.set(created.id, created)
             return created
@@ -193,6 +197,7 @@ export const memoryStore = ({
               due: null,
               archived: false,
               modified: stamp(),
+              version: 1,
             }
             cards.set(created.id, created)
             return created
@@ -207,6 +212,7 @@ export const memoryStore = ({
               ...b,
               ...pick(patch, ['title', 'description', 'members', 'archived']),
               modified: stamp(),
+              version: b.version + 1,
             }
             boards.set(id, updated)
             return updated
@@ -224,6 +230,7 @@ export const memoryStore = ({
                 ...l,
                 ...pick(patch, ['title', 'position', 'archived']),
                 modified: stamp(),
+                version: l.version + 1,
               }
               lists.set(id, updated)
               return updated
@@ -254,6 +261,7 @@ export const memoryStore = ({
                   'archived',
                 ]),
                 modified: stamp(),
+                version: c.version + 1,
               }
               cards.set(id, updated)
               return updated

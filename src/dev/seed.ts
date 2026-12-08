@@ -1,6 +1,7 @@
 /**
  * Sample data for `pnpm dev`: a signed-in person, the site's other users and a few boards, written
- * through the store port so every id and `modified` comes from the store.
+ * through the store port so every id, `modified` and `version` comes from the
+ * store.
  *
  * @module
  */

@@ -423,6 +423,44 @@ describe('SharePointStore', () => {
     )
   })
 
+  it('reads version from owshiddenversion after a create, after a MERGE and in changesSince', async () => {
+    const site = cairnSite()
+    const { client, gets } = spied(site)
+    const store = await opened(client)
+    const { board, list, card } = await boardWithCard(store)
+    expect([board.version, list.version, card.version]).toEqual([1, 1, 1])
+    const itemReads = gets.filter((g) => g.includes('/items'))
+    expect(itemReads.length).toBeGreaterThan(0)
+    for (const g of itemReads) expect(g).toContain('owshiddenversion')
+
+    item(site, 'CairnCards', card.id).owshiddenversion = 41
+    const edited = await right(store.updateCard(card.id, { title: 'Next' }))
+    expect(edited.version).toBe(42)
+    const renamed = await right(store.updateList(list.id, { title: 'Doing' }))
+    expect(renamed.version).toBe(2)
+
+    const changes = await right(store.changesSince(board.id, board.modified))
+    expect(changes.cards).toEqual([edited])
+    expect(changes.lists).toEqual([renamed])
+    expect(changes.board?.version).toBe(1)
+  })
+
+  it('makes an item without a positive owshiddenversion a decode failure', async () => {
+    for (const bad of [undefined, null, 0, 1.5, '3']) {
+      const site = cairnSite()
+      const store = await opened(site.client)
+      const { board, card } = await boardWithCard(store)
+      const stored = item(site, 'CairnCards', card.id)
+      if (bad === undefined) Reflect.deleteProperty(stored, 'owshiddenversion')
+      else Object.assign(stored, { owshiddenversion: bad })
+      const error = await left(store.loadBoard(board.id))
+      expect(error).toMatchObject({ kind: 'unavailable' })
+      expect(error.kind === 'unavailable' && error.message).toContain(
+        'owshiddenversion'
+      )
+    }
+  })
+
   it('refuses a due date that is not a real date before writing', async () => {
     const site = cairnSite()
     const store = await opened(site.client)

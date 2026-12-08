@@ -435,10 +435,13 @@ describe('editing a card', () => {
       const before = cardOf(a, one)
       await send(a, { kind: 'CardEdited', card: one, patch })
       const after = cardOf(a, one)
-      expect(after).toEqual({ ...before, ...patch, modified: after.modified })
-      expect(Date.parse(after.modified)).toBeGreaterThan(
-        Date.parse(before.modified)
-      )
+      expect(after).toEqual({
+        ...before,
+        ...patch,
+        modified: after.modified,
+        version: after.version,
+      })
+      expect(after.version).toBeGreaterThan(before.version)
     }
     expect(await stored(a)).toEqual(screen(a, 'board').data)
   })
@@ -857,7 +860,7 @@ describe('polling a board', () => {
       { kind: 'CardEdited', card: one, patch: { title: 'Uno' } },
       a.model
     )
-    for (const modified of [before.modified, '2000-01-01T00:00:00.000Z']) {
+    for (const version of [before.version, before.version - 1]) {
       const [polling] = a.program.update({ kind: 'PollTick' }, queued)
       const [after] = a.program.update(
         {
@@ -866,8 +869,8 @@ describe('polling a board', () => {
           result: Ok({
             board: null,
             lists: [],
-            cards: [{ ...before, title: 'Stale', modified }],
-            cursor: modified,
+            cards: [{ ...before, title: 'Stale', version }],
+            cursor: before.modified,
           }),
         },
         polling
@@ -875,6 +878,38 @@ describe('polling a board', () => {
       a.model = after
       expect(cardOf(a, one).title).toBe('Uno')
     }
+  })
+
+  it('keeps a saved edit when a poll read just before the save lands after it, in the same second', async () => {
+    // A stopped clock: every write lands in the same second.
+    const t = Date.UTC(2026, 11, 8)
+    const { a, one } = await editing(
+      memoryStore({ user: ann, users: [bo, cy], now: () => t })
+    )
+    const before = cardOf(a, one)
+
+    // The poll starts, and reads the card before the save.
+    const [polling] = a.program.update({ kind: 'PollTick' }, a.model)
+    a.model = polling
+    await send(a, { kind: 'CardEdited', card: one, patch: { title: 'Uno' } })
+    const saved = cardOf(a, one)
+    expect(saved.title).toBe('Uno')
+    expect(saved.version).toBeGreaterThan(before.version)
+
+    // Its answer arrives after the save: same second, lower version.
+    const stale = { ...before, modified: saved.modified }
+    await send(a, {
+      kind: 'BoardPolled',
+      boardId: before.boardId,
+      result: Ok({
+        board: null,
+        lists: [],
+        cards: [stale],
+        cursor: saved.modified,
+      }),
+    })
+    expect(cardOf(a, one)).toEqual(saved)
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
   })
 
   it('ignores a tick while a poll is in flight or the board is busy', async () => {

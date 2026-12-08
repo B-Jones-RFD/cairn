@@ -10,6 +10,11 @@
  * never goes back, and that `changesSince` returns everything changed after
  * the cursor, possibly with repeats, but never an older version than one it
  * returned before.
+ *
+ * Versions order copies of an item instead: a new entity has a `version` of
+ * at least 1, each update returns a strictly higher one than the copy it
+ * updated, and `changesSince` never returns a lower version of an item than
+ * one it returned before.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -170,10 +175,20 @@ export const boardStoreContract = (
       )
 
       const b = await right(store.updateBoard(board.id, { description: 'New' }))
-      expect(b).toEqual({ ...board, description: 'New', modified: b.modified })
+      expect(b).toEqual({
+        ...board,
+        description: 'New',
+        modified: b.modified,
+        version: b.version,
+      })
 
       const l = await right(store.updateList(list.id, { title: 'Doing' }))
-      expect(l).toEqual({ ...list, title: 'Doing', modified: l.modified })
+      expect(l).toEqual({
+        ...list,
+        title: 'Doing',
+        modified: l.modified,
+        version: l.version,
+      })
 
       const c = await right(
         store.updateCard(card.id, { listId: other.id, due: '2027-01-15' })
@@ -183,6 +198,7 @@ export const boardStoreContract = (
         listId: other.id,
         due: '2027-01-15',
         modified: c.modified,
+        version: c.version,
       })
 
       const archived = await right(
@@ -192,6 +208,7 @@ export const boardStoreContract = (
         ...c,
         archived: true,
         modified: archived.modified,
+        version: archived.version,
       })
 
       const loaded = await right(store.loadBoard(board.id))
@@ -212,6 +229,85 @@ export const boardStoreContract = (
       }
       const b = await right(store.updateBoard(board.id, { title: 'Renamed' }))
       expect(notEarlier(b.modified, board.modified)).toBe(true)
+    })
+
+    it('gives every new entity a version of at least 1', async () => {
+      const { board, list } = await boardWithList()
+      const card = await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Draft',
+          position: 'V',
+        })
+      )
+      for (const v of [board.version, list.version, card.version]) {
+        expect(Number.isInteger(v)).toBe(true)
+        expect(v).toBeGreaterThanOrEqual(1)
+      }
+      const loaded = await right(store.loadBoard(board.id))
+      expect(loaded.board.version).toBe(board.version)
+      expect(loaded.lists).toEqual([list])
+      expect(loaded.cards).toEqual([card])
+    })
+
+    it('raises the version on every update, even within one second', async () => {
+      const { board, list } = await boardWithList()
+      const card = await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Draft',
+          position: 'V',
+        })
+      )
+      // No tick: every write here lands in the same second.
+      let b = board
+      let l = list
+      let c = card
+      for (const title of ['One', 'Two', 'Three']) {
+        const nb = await right(store.updateBoard(board.id, { title }))
+        const nl = await right(store.updateList(list.id, { title }))
+        const nc = await right(store.updateCard(card.id, { title }))
+        expect(nb.version).toBeGreaterThan(b.version)
+        expect(nl.version).toBeGreaterThan(l.version)
+        expect(nc.version).toBeGreaterThan(c.version)
+        ;[b, l, c] = [nb, nl, nc]
+      }
+      const loaded = await right(store.loadBoard(board.id))
+      expect(loaded.board.version).toBe(b.version)
+      expect(loaded.lists).toEqual([l])
+      expect(loaded.cards).toEqual([c])
+    })
+
+    it('changesSince never returns a lower version of an item than one it returned before', async () => {
+      const { board, list } = await boardWithList()
+      const card = await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Draft',
+          position: 'V',
+        })
+      )
+      const seen = new Map<string, number>()
+      const check = (key: string, version: number) => {
+        expect(version).toBeGreaterThanOrEqual(seen.get(key) ?? 0)
+        seen.set(key, version)
+      }
+      let cursor = newestOf(board, [list])
+      for (const title of ['One', 'Two', 'Three', 'Four']) {
+        await right(store.updateCard(card.id, { title }))
+        await right(store.updateList(list.id, { title }))
+        await right(store.updateBoard(board.id, { title }))
+        const changes = await right(store.changesSince(board.id, cursor))
+        if (changes.board !== null) check('board', changes.board.version)
+        for (const x of changes.lists) check(`list ${x.id}`, x.version)
+        for (const x of changes.cards) check(`card ${x.id}`, x.version)
+        cursor = changes.cursor
+        tick(400)
+      }
+      expect(seen.get(`card ${card.id}`)).toBeGreaterThan(card.version)
     })
 
     it('changesSince returns everything changed after the cursor, at its newest version, and nothing from another board', async () => {

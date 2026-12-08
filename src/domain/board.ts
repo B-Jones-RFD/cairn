@@ -2,7 +2,9 @@
  * A board as the store holds it: plain entities, one per SharePoint list item,
  * and pure helpers that turn them into what the UI shows.
  *
- * Ids and `modified` times come from the store, never from the app. Lists and
+ * Ids, `modified` times and versions come from the store, never from the
+ * app. Two copies of one item are ordered by `version`, not by `modified`
+ * (which has whole-second resolution and can repeat). Lists and
  * cards are archived rather than deleted, so every helper here hides archived
  * items where the UI shouldn't show them.
  *
@@ -29,6 +31,11 @@ export type Board = {
   readonly archived: boolean
   /** When the store last changed this board: a server ISO timestamp. */
   readonly modified: string
+  /**
+   * The store's version of this board: 1 when created, higher after every
+   * write. Of two copies, the higher version is the newer.
+   */
+  readonly version: number
 }
 
 /** A column on a board, ordered by its fractional `position` key. */
@@ -41,6 +48,11 @@ export type CardList = {
   readonly archived: boolean
   /** When the store last changed this list: a server ISO timestamp. */
   readonly modified: string
+  /**
+   * The store's version of this list: 1 when created, higher after every
+   * write. Of two copies, the higher version is the newer.
+   */
+  readonly version: number
 }
 
 /** A card, in list `listId` at `position`. */
@@ -58,6 +70,11 @@ export type Card = {
   readonly archived: boolean
   /** When the store last changed this card: a server ISO timestamp. */
   readonly modified: string
+  /**
+   * The store's version of this card: 1 when created, higher after every
+   * write. Of two copies, the higher version is the newer.
+   */
+  readonly version: number
 }
 
 /** A board with all its lists and cards, archived ones included. */
@@ -80,20 +97,21 @@ export type BoardChanges = {
   readonly cursor: string
 }
 
-/** Whether `incoming` is as new as `current` or newer, by `modified`. */
-const notOlder = (
-  incoming: { readonly modified: string },
-  current: { readonly modified: string }
-): boolean => Date.parse(incoming.modified) >= Date.parse(current.modified)
+/**
+ * Whether `incoming` is a later write of an item than `current`: a higher
+ * `version`. An equal version is the same write, so it is not newer.
+ */
+export const newer = (
+  incoming: { readonly version: number },
+  current: { readonly version: number }
+): boolean => incoming.version > current.version
 
 /**
  * `items` with `incoming` applied: an item with a known id replaces the one
- * there when its `modified` is newer or equal; one with a new id is added at
- * the end. Within `incoming`, the newest version of an id wins.
+ * there only when its `version` is higher; one with a new id is added at the
+ * end. Within `incoming`, the highest version of an id wins.
  */
-const mergeById = <
-  T extends { readonly id: number; readonly modified: string },
->(
+const mergeById = <T extends { readonly id: number; readonly version: number }>(
   items: readonly T[],
   incoming: readonly T[]
 ): readonly T[] => {
@@ -101,16 +119,16 @@ const mergeById = <
   const byId = new Map<number, T>(items.map((item) => [item.id, item]))
   for (const item of incoming) {
     const current = byId.get(item.id)
-    if (current === undefined || notOlder(item, current))
-      byId.set(item.id, item)
+    if (current === undefined || newer(item, current)) byId.set(item.id, item)
   }
   return [...byId.values()]
 }
 
 /**
- * `data` with `changes` applied, as a poll does: a board, list or card whose
- * `modified` is newer than or equal to the copy in `data` replaces it, an
- * older one is ignored, and lists and cards with unknown ids are added. A
+ * `data` with `changes` applied, as a poll, a save or a create does: a board,
+ * list or card with a higher `version` than the copy in `data` replaces it;
+ * an equal or lower one is ignored (an equal version is the same write, so
+ * the copy shown stays). Lists and cards with unknown ids are added. A
  * changed board with a different id is ignored. Applying the same changes
  * twice gives the same data. `changes.cursor` isn't used here.
  */
@@ -121,7 +139,7 @@ export const applyChanges = (
   board:
     changes.board !== null &&
     changes.board.id === data.board.id &&
-    notOlder(changes.board, data.board)
+    newer(changes.board, data.board)
       ? changes.board
       : data.board,
   lists: mergeById(data.lists, changes.lists),
