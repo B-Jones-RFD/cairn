@@ -6,7 +6,8 @@ import { Input } from '@/app/components/ui/input'
 /**
  * Text that turns into a field when clicked: Enter or leaving the field saves
  * (only if the text changed), Escape cancels. What it shows comes from the
- * model, so a refused edit reverts to the stored value.
+ * model, so a refused edit reverts to the stored value. While the field is
+ * showing, pressing in it doesn't start a drag of whatever holds it.
  */
 export function InlineText({
   value,
@@ -65,6 +66,8 @@ export function InlineText({
       placeholder={placeholder}
       className={className}
       onChange={(e) => setDraft(e.target.value)}
+      // Selecting text in the field mustn't drag what the field sits on.
+      onPointerDown={(e) => e.stopPropagation()}
       onBlur={() => end(true)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {

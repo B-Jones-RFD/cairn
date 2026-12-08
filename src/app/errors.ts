@@ -14,7 +14,7 @@ import type { StoreError } from '../store/board-store.port.js'
  *
  * - `InvalidInput`: something the person typed was refused (`error.path` names the field).
  * - `Store`: the store refused a request or couldn't be reached.
- * - `Position`: no position key could be made after the board's existing ones.
+ * - `Position`: no position key could be made for a new or moved item.
  * - `Io`: an effect failed unexpectedly (a bug, or a store that rejected
  *   instead of returning a `Left`).
  */
@@ -50,7 +50,7 @@ export const describeError = (error: AppError): string => {
     case 'Store':
       return describeStoreError(error.error)
     case 'Position':
-      return `Couldn’t place the new item (${error.error.kind}).`
+      return `Couldn’t place the item (${error.error.kind}).`
     case 'Io':
       return `Unexpected error: ${error.message}`
   }

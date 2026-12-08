@@ -19,6 +19,11 @@
  * Edits are ignored while `busy`; creates and leaving the board wait for the
  * queue to empty.
  *
+ * A drag-and-drop arrives as `CardDropped` or `ListDropped`: the target and an
+ * index. The program works out the new position key from the board as it is
+ * now and turns the drop into one `CardEdited` or `ListEdited`, so a drop is
+ * an ordinary optimistic edit. A drop that changes nothing sends nothing.
+ *
  * @module
  */
 
@@ -32,7 +37,10 @@ import {
   type Result,
 } from '@b-jones-rfd/tea-set'
 import {
+  cardsInList,
   endOfList,
+  positionAt,
+  visibleLists,
   type Board,
   type BoardData,
   type Card,
@@ -141,6 +149,25 @@ export type Msg =
       readonly kind: 'CardEdited'
       readonly card: CardId
       readonly patch: CardPatch
+    }
+  /**
+   * A card dropped into list `list` at `index` among that list's visible
+   * cards, not counting the card itself (0 is the top).
+   */
+  | {
+      readonly kind: 'CardDropped'
+      readonly card: CardId
+      readonly list: ListId
+      readonly index: number
+    }
+  /**
+   * A list dropped at `index` among the board's visible lists, not counting
+   * the list itself (0 is the left end).
+   */
+  | {
+      readonly kind: 'ListDropped'
+      readonly list: ListId
+      readonly index: number
     }
   | { readonly kind: 'EditSaved'; readonly result: Result<AppError, Saved> }
   | {
@@ -459,6 +486,61 @@ export const appProgram = (env: AppEnv): AppProgram => {
         )
       }
 
+      case 'CardDropped': {
+        if (model.screen !== 'board' || model.busy) return [model, none]
+        const card = model.data.cards.find((c) => c.id === msg.card)
+        const target = model.data.lists.find((l) => l.id === msg.list)
+        if (card === undefined || card.archived || target?.archived !== false)
+          return [model, none]
+        const shownCards = cardsInList(model.data, msg.list)
+        const others = shownCards.filter((c) => c.id !== card.id)
+        const index = clamp(msg.index, others.length)
+        if (
+          card.listId === msg.list &&
+          shownCards.findIndex((c) => c.id === card.id) === index
+        )
+          return [model, none]
+        return positionAt(others, index).fold(
+          (error): [Model, Cmd<Msg>] => [
+            { ...model, error: { kind: 'Position', error } },
+            none,
+          ],
+          (position) =>
+            update(
+              {
+                kind: 'CardEdited',
+                card: card.id,
+                patch:
+                  card.listId === msg.list
+                    ? { position }
+                    : { listId: msg.list, position },
+              },
+              model
+            )
+        )
+      }
+
+      case 'ListDropped': {
+        if (model.screen !== 'board' || model.busy) return [model, none]
+        const shownLists = visibleLists(model.data)
+        const current = shownLists.findIndex((l) => l.id === msg.list)
+        if (current === -1) return [model, none]
+        const others = shownLists.filter((l) => l.id !== msg.list)
+        const index = clamp(msg.index, others.length)
+        if (index === current) return [model, none]
+        return positionAt(others, index).fold(
+          (error): [Model, Cmd<Msg>] => [
+            { ...model, error: { kind: 'Position', error } },
+            none,
+          ],
+          (position) =>
+            update(
+              { kind: 'ListEdited', list: msg.list, patch: { position } },
+              model
+            )
+        )
+      }
+
       case 'EditSaved': {
         if (model.screen !== 'board' || model.saving.length === 0)
           return [model, none]
@@ -620,6 +702,10 @@ export const appProgram = (env: AppEnv): AppProgram => {
 
   return { init, update, subscriptions: () => Sub.none }
 }
+
+/** `index` as a whole number from 0 to `max`. */
+const clamp = (index: number, max: number): number =>
+  Math.max(0, Math.min(Math.trunc(index), max))
 
 /** `patch` without its `listId`: it names the card's own list, so nothing moves. */
 const withoutListId = (patch: CardPatch): CardPatch => {

@@ -596,6 +596,109 @@ describe('members', () => {
   })
 })
 
+/** A store that records every `updateList` and `updateCard` call. */
+const recording = (inner: BoardStore = peopled()) => {
+  const calls: { entity: 'list' | 'card'; id: number; patch: object }[] = []
+  const store: BoardStore = {
+    ...inner,
+    updateList: (id, patch) => {
+      calls.push({ entity: 'list', id, patch })
+      return inner.updateList(id, patch)
+    },
+    updateCard: (id, patch) => {
+      calls.push({ entity: 'card', id, patch })
+      return inner.updateCard(id, patch)
+    },
+  }
+  return { store, calls }
+}
+
+describe('dragging and dropping', () => {
+  it('reorders a card within its list with one position-only update', async () => {
+    const { store, calls } = recording()
+    const { a, todo, one } = await editing(store)
+    await send(a, { kind: 'CardDropped', card: one, list: todo, index: 1 })
+    expect(titles(a)[0]).toEqual({ title: 'To do', cards: ['Two', 'One'] })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ entity: 'card', id: one })
+    expect(Object.keys(calls[0]?.patch ?? {})).toEqual(['position'])
+    expect(screen(a, 'board').saving).toEqual([])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('moves a card into another list at an index', async () => {
+    const { store, calls } = recording()
+    const { a, todo, done, one } = await editing(store)
+    await send(a, { kind: 'CardAdded', list: done, title: 'Old' })
+    await send(a, { kind: 'CardAdded', list: done, title: 'New' })
+    await send(a, { kind: 'CardDropped', card: one, list: done, index: 1 })
+    expect(titles(a)).toEqual([
+      { title: 'To do', cards: ['Two'] },
+      { title: 'Done', cards: ['Old', 'One', 'New'] },
+    ])
+    expect(calls).toHaveLength(1)
+    expect(Object.keys(calls[0]?.patch ?? {}).sort()).toEqual([
+      'listId',
+      'position',
+    ])
+    expect(cardOf(a, one).listId).not.toBe(todo)
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('moves a card into an empty list', async () => {
+    const { a, done, two } = await editing()
+    await send(a, { kind: 'CardDropped', card: two, list: done, index: 0 })
+    expect(titles(a)).toEqual([
+      { title: 'To do', cards: ['One'] },
+      { title: 'Done', cards: ['Two'] },
+    ])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('reorders a list with one position-only update', async () => {
+    const { store, calls } = recording()
+    const { a, done } = await editing(store)
+    await send(a, { kind: 'ListDropped', list: done, index: 0 })
+    expect(titles(a).map((l) => l.title)).toEqual(['Done', 'To do'])
+    expect(calls).toEqual([
+      { entity: 'list', id: done, patch: { position: expect.any(String) } },
+    ])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('sends nothing for a drop where nothing moved', async () => {
+    const { store, calls } = recording()
+    const { a, todo, done, one, two } = await editing(store)
+    const before = a.model
+    await send(a, { kind: 'CardDropped', card: one, list: todo, index: 0 })
+    await send(a, { kind: 'CardDropped', card: two, list: todo, index: 1 })
+    await send(a, { kind: 'ListDropped', list: todo, index: 0 })
+    await send(a, { kind: 'ListDropped', list: done, index: 1 })
+    expect(a.model).toBe(before)
+    expect(calls).toEqual([])
+  })
+
+  it('ignores a drop into an archived list', async () => {
+    const { a, done, one } = await editing()
+    await send(a, { kind: 'ListEdited', list: done, patch: { archived: true } })
+    const before = a.model
+    await send(a, { kind: 'CardDropped', card: one, list: done, index: 0 })
+    expect(a.model).toBe(before)
+  })
+
+  it('shows the banner and reloads when the store refuses a drop', async () => {
+    const { store, failNextUpdate } = flaky()
+    const { a, todo, one } = await editing(store)
+    failNextUpdate()
+    await send(a, { kind: 'CardDropped', card: one, list: todo, index: 1 })
+    const model = screen(a, 'board')
+    expect(model.error).toEqual({ kind: 'Store', error: offline })
+    expect(model.busy).toBe(false)
+    expect(titles(a)[0]).toEqual({ title: 'To do', cards: ['One', 'Two'] })
+    expect(await stored(a)).toEqual(model.data)
+  })
+})
+
 describe('when an edit fails', () => {
   it('shows the banner and reloads the board', async () => {
     const { store, failNextUpdate } = flaky()

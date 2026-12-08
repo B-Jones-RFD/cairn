@@ -105,6 +105,30 @@ export const endOfList = (
     null
   )
 
+/**
+ * The position key for an item dropped at `index` in `ordered`: the target
+ * container's visible items, in display order, without the dragged item.
+ * `index` runs from 0 (first) to `ordered.length` (last); one outside that is
+ * clamped. The key sorts strictly between the new neighbours, so the item
+ * shows at `index`.
+ *
+ * Fails with `NotOrdered` when the two neighbours share a key (no key fits
+ * between them) until keys are rebalanced.
+ *
+ * @TODO: Rebalance a list's keys (a multi-item write) so a drop between tied
+ * keys can succeed.
+ */
+export const positionAt = (
+  ordered: readonly { readonly position: string }[],
+  index: number
+): Either<PositionError, string> => {
+  const i = Math.max(0, Math.min(Math.trunc(index), ordered.length))
+  return keyBetween(
+    ordered[i - 1]?.position ?? null,
+    ordered[i]?.position ?? null
+  )
+}
+
 /** The board's archived lists, in position order. */
 export const archivedLists = (data: BoardData): readonly CardList[] =>
   data.lists.filter((l) => l.archived).sort(byPosition)

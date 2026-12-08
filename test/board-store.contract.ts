@@ -371,5 +371,26 @@ export const boardStoreContract = (
         await left(store.updateList(list.id, { title: '' }))
       ).toMatchObject({ kind: 'invalid' })
     })
+
+    it('accepts a 255-character position key and refuses a 256-character one', async () => {
+      const { board, list } = await boardWithList()
+      const longest = 'V'.repeat(255)
+      expect(
+        (await right(store.updateList(list.id, { position: longest }))).position
+      ).toBe(longest)
+      expect(
+        await left(store.updateList(list.id, { position: longest + 'V' }))
+      ).toMatchObject({ kind: 'invalid' })
+      expect(
+        await left(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title: 'x',
+            position: longest + 'V',
+          })
+        )
+      ).toMatchObject({ kind: 'invalid' })
+    })
   })
 }

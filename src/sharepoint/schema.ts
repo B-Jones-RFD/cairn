@@ -51,12 +51,12 @@ const archived: FieldDef = {
   kind: 'Boolean',
 }
 
-const position: FieldDef = {
+const position = {
   internalName: 'CairnPosition',
   displayName: 'Position',
   kind: 'Text',
   maxLength: 255,
-}
+} as const satisfies FieldDef
 
 const description: FieldDef = {
   internalName: 'CairnDescription',

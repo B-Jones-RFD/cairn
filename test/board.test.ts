@@ -8,6 +8,7 @@ import {
   endOfLists,
   initials,
   isOverdue,
+  positionAt,
   visibleLists,
   type Board,
   type BoardData,
@@ -15,6 +16,7 @@ import {
   type CardList,
 } from '../src/domain/board.js'
 import { CardId, ListId, MemberId } from '../src/domain/ids.js'
+import { DIGITS, isValidKey } from '../src/domain/position.js'
 import { board, cardLists, cards, listIds } from './arbitraries.js'
 
 const theBoard: Board = {
@@ -252,5 +254,53 @@ describe('initials', () => {
         expect(Array.from(initials(named(name))).length).toBeLessThanOrEqual(2)
       })
     )
+  })
+})
+
+describe('positionAt', () => {
+  const key = fc
+    .string({ unit: fc.constantFrom(...DIGITS), minLength: 1, maxLength: 6 })
+    .filter(isValidKey)
+  /** Distinct valid keys in order, as a container's visible items. */
+  const ordered = fc
+    .uniqueArray(key, { maxLength: 12 })
+    .map((keys) => [...keys].sort().map((position) => ({ position })))
+
+  it('gives a key that lands the item at the index', () => {
+    fc.assert(
+      fc.property(ordered, fc.nat(), (items, n) => {
+        const index = n % (items.length + 1)
+        const k = positionAt(items, index).getOrElse((e) => {
+          throw new Error(JSON.stringify(e))
+        })
+        expect(isValidKey(k)).toBe(true)
+        const before = items[index - 1]?.position
+        const after = items[index]?.position
+        if (before !== undefined) expect(before < k).toBe(true)
+        if (after !== undefined) expect(k < after).toBe(true)
+        const keys = items.map((i) => i.position)
+        keys.splice(index, 0, k)
+        expect([...keys].sort()).toEqual(keys)
+      })
+    )
+  })
+
+  it('places into an empty container, at the start and at the end', () => {
+    expect(positionAt([], 0).isRight()).toBe(true)
+    const items = [{ position: 'V' }]
+    expect(positionAt(items, 0).getOrElse(() => '')).not.toBe('')
+    expect(positionAt(items, 0).getOrElse(() => 'z') < 'V').toBe(true)
+    expect(positionAt(items, 1).getOrElse(() => '0') > 'V').toBe(true)
+  })
+
+  it('clamps an index outside the container', () => {
+    const items = [{ position: 'V' }]
+    expect(positionAt(items, -3)).toEqual(positionAt(items, 0))
+    expect(positionAt(items, 9)).toEqual(positionAt(items, 1))
+  })
+
+  it('fails between two neighbours that share a key', () => {
+    const tied = [{ position: 'V' }, { position: 'V' }]
+    expect(positionAt(tied, 1).isLeft()).toBe(true)
   })
 })
