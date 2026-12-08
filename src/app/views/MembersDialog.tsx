@@ -12,7 +12,7 @@ import {
 import { Input } from '@/app/components/ui/input'
 import type { Msg } from '@/app/program'
 import { Initials } from '@/app/views/Initials'
-import type { Board, Member } from '@/domain/board'
+import { assignedCount, type BoardData, type Member } from '@/domain/board'
 
 /** The most search results shown at once. */
 const SHOWN = 20
@@ -27,26 +27,36 @@ const matches = (person: Member, query: string): boolean => {
   )
 }
 
+/** "1 card" or "3 cards". */
+const cardCount = (n: number): string => (n === 1 ? '1 card' : `${n} cards`)
+
 /**
  * The board's members, and adding people from the site's users. The site's
  * users load the first time this opens on a board; search filters them here.
+ * Removing a member unassigns them from the board's cards: when they have
+ * any, the dialog asks first (`removing`, the member waiting for that
+ * answer). The last member can't be removed.
  */
 export function MembersDialog({
-  board,
+  data,
+  removing,
   siteUsers,
   busy,
   dispatch,
 }: {
-  board: Board
+  data: BoardData
+  removing: Member | null
   siteUsers: readonly Member[] | 'loading' | null
   busy: boolean
   dispatch: Dispatch<Msg>
 }) {
+  const { board } = data
   const [query, setQuery] = useState('')
   const isMember = (person: Member) =>
     board.members.some((m) => m.userId === person.userId)
   const setMembers = (members: readonly Member[]) =>
     dispatch({ kind: 'BoardEdited', patch: { members } })
+  const last = board.members.length <= 1
 
   const candidates =
     siteUsers === null || siteUsers === 'loading'
@@ -64,31 +74,64 @@ export function MembersDialog({
         <DialogHeader>
           <DialogTitle>Members</DialogTitle>
           <DialogDescription>
-            Members can be assigned to cards. Removing a member doesn’t unassign
-            them.
+            Members can be assigned to cards. Removing a member unassigns them
+            from this board’s cards. A board keeps at least one member.
           </DialogDescription>
         </DialogHeader>
 
         <ul className='flex flex-col gap-1'>
-          {board.members.map((m) => (
-            <li key={m.userId} className='flex items-center gap-2'>
-              <Initials member={m} />
-              <span className='min-w-0 flex-1 truncate'>
-                {m.name}{' '}
-                <span className='text-xs text-muted-foreground'>{m.email}</span>
-              </span>
-              <Button
-                variant='ghost'
-                size='sm'
-                disabled={busy}
-                onClick={() =>
-                  setMembers(board.members.filter((x) => x.userId !== m.userId))
-                }
+          {board.members.map((m) =>
+            removing?.userId === m.userId ? (
+              <li
+                key={m.userId}
+                role='alert'
+                className='flex flex-col gap-2 rounded-md border p-2'
               >
-                Remove
-              </Button>
-            </li>
-          ))}
+                <span>
+                  Removing {m.name} will unassign them from{' '}
+                  {cardCount(assignedCount(data, m))}.
+                </span>
+                <span className='flex justify-end gap-2'>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    onClick={() => dispatch({ kind: 'MemberRemoveCancelled' })}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant='destructive'
+                    size='sm'
+                    disabled={busy || last}
+                    onClick={() => dispatch({ kind: 'MemberRemoveConfirmed' })}
+                  >
+                    Remove
+                  </Button>
+                </span>
+              </li>
+            ) : (
+              <li key={m.userId} className='flex items-center gap-2'>
+                <Initials member={m} />
+                <span className='min-w-0 flex-1 truncate'>
+                  {m.name}{' '}
+                  <span className='text-xs text-muted-foreground'>
+                    {m.email}
+                  </span>
+                </span>
+                <Button
+                  variant='ghost'
+                  size='sm'
+                  disabled={busy || last}
+                  title={last ? 'A board needs at least one member' : undefined}
+                  onClick={() =>
+                    dispatch({ kind: 'MemberRemoveRequested', member: m })
+                  }
+                >
+                  Remove
+                </Button>
+              </li>
+            )
+          )}
         </ul>
 
         <div className='flex flex-col gap-2 border-t pt-3'>

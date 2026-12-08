@@ -11,6 +11,9 @@
  * the cursor, possibly with repeats, but never an older version than one it
  * returned before.
  *
+ * The store needs at least two site users besides the current one, for the
+ * member and assignee rules.
+ *
  * Versions order copies of an item instead: a new entity has a `version` of
  * at least 1, each update returns a strictly higher one than the copy it
  * updated, and `changesSince` never returns a lower version of an item than
@@ -52,6 +55,9 @@ const left = async <A>(io: StoreResult<A>): Promise<StoreError> =>
 
 const notEarlier = (a: string, b: string): boolean =>
   Date.parse(a) >= Date.parse(b)
+
+const userIds = (people: readonly { readonly userId: number }[]) =>
+  people.map((p) => p.userId)
 
 /** A fresh, empty store under test, and its clock. */
 export type ContractStore = {
@@ -487,6 +493,187 @@ export const boardStoreContract = (
           })
         )
       ).toMatchObject({ kind: 'invalid' })
+    })
+
+    describe('business rules', () => {
+      /** The current user and two other site users. */
+      const people = async () => {
+        const me = await right(store.currentUser())
+        const [bo, cy] = (await right(store.siteUsers())).filter(
+          (u) => u.userId !== me.userId
+        )
+        if (bo === undefined || cy === undefined)
+          throw new Error(
+            'the contract needs two site users besides the current one'
+          )
+        return { me, bo, cy }
+      }
+
+      it('refuses assigning someone who is not a board member, writing nothing', async () => {
+        const { bo } = await people()
+        const { board, list } = await boardWithList()
+        const card = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title: 'Draft',
+            position: 'V',
+          })
+        )
+        expect(
+          await left(store.updateCard(card.id, { assignees: [bo] }))
+        ).toEqual({
+          kind: 'invalid',
+          message: 'Only board members can be assigned',
+        })
+        expect((await right(store.loadBoard(board.id))).cards).toEqual([card])
+
+        await right(
+          store.updateBoard(board.id, { members: [...board.members, bo] })
+        )
+        const assigned = await right(
+          store.updateCard(card.id, { assignees: [bo] })
+        )
+        expect(userIds(assigned.assignees)).toEqual([bo.userId])
+      })
+
+      it('refuses a card into an archived list on every path, writing nothing', async () => {
+        const { board, list } = await boardWithList()
+        const card = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title: 'Open',
+            position: 'V',
+          })
+        )
+        const shut = await right(
+          store.createList({ boardId: board.id, title: 'Shut', position: 'k' })
+        )
+        const inside = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: shut.id,
+            title: 'Inside',
+            position: 'V',
+          })
+        )
+        // Archiving a list that has cards is allowed.
+        await right(store.updateList(shut.id, { archived: true }))
+        const before = await right(store.loadBoard(board.id))
+
+        const archived = {
+          kind: 'invalid',
+          message: 'That list is archived',
+        }
+        expect(
+          await left(
+            store.createCard({
+              boardId: board.id,
+              listId: shut.id,
+              title: 'x',
+              position: 'k',
+            })
+          )
+        ).toEqual(archived)
+        expect(
+          await left(store.updateCard(card.id, { listId: shut.id }))
+        ).toEqual(archived)
+        expect(
+          await left(
+            store.setPositions(board.id, {
+              cards: [{ id: card.id, position: 'k', listId: shut.id }],
+            })
+          )
+        ).toEqual(archived)
+        expect(
+          await left(
+            store.setPositions(board.id, {
+              cards: [
+                { id: card.id, position: 'k' },
+                { id: inside.id, position: 'G' },
+              ],
+            })
+          )
+        ).toEqual(archived)
+        expect(await right(store.loadBoard(board.id))).toEqual(before)
+
+        // Out of an archived list into an open one is fine.
+        const out = await right(
+          store.setPositions(board.id, {
+            cards: [{ id: inside.id, position: 'k', listId: list.id }],
+          })
+        )
+        expect(out.cards[0]).toMatchObject({ listId: list.id })
+      })
+
+      it('refuses emptying a board’s members', async () => {
+        const { board } = await boardWithList()
+        expect(
+          await left(store.updateBoard(board.id, { members: [] }))
+        ).toEqual({
+          kind: 'invalid',
+          message: 'A board needs at least one member',
+        })
+        expect((await right(store.loadBoard(board.id))).board).toEqual(board)
+      })
+
+      it('unassigns a removed member from every card on that board, archived ones included, and nowhere else', async () => {
+        const { me, bo, cy } = await people()
+        const { board, list } = await boardWithList()
+        await right(store.updateBoard(board.id, { members: [me, bo, cy] }))
+        const card = async (title: string, position: string) =>
+          right(
+            store.createCard({
+              boardId: board.id,
+              listId: list.id,
+              title,
+              position,
+            })
+          )
+        const both = await card('Both', 'G')
+        const boOnly = await card('Bo only', 'O')
+        const cyOnly = await card('Cy only', 'V')
+        const nobody = await card('Nobody', 'k')
+        await right(store.updateCard(both.id, { assignees: [bo, cy] }))
+        await right(store.updateCard(boOnly.id, { assignees: [bo] }))
+        await right(store.updateCard(boOnly.id, { archived: true }))
+        await right(store.updateCard(cyOnly.id, { assignees: [cy] }))
+
+        const other = await boardWithList()
+        await right(store.updateBoard(other.board.id, { members: [me, bo] }))
+        const far = await right(
+          store.createCard({
+            boardId: other.board.id,
+            listId: other.list.id,
+            title: 'Far',
+            position: 'V',
+          })
+        )
+        await right(store.updateCard(far.id, { assignees: [bo] }))
+
+        const before = await right(store.loadBoard(board.id))
+        const otherBefore = await right(store.loadBoard(other.board.id))
+        const was = (id: number) => before.cards.find((c) => c.id === id)!
+
+        const updated = await right(
+          store.updateBoard(board.id, { members: [me, cy] })
+        )
+        expect(userIds(updated.members)).toEqual([me.userId, cy.userId])
+
+        const after = await right(store.loadBoard(board.id))
+        expect(after.board).toEqual(updated)
+        const now = (id: number) => after.cards.find((c) => c.id === id)!
+        expect(userIds(now(both.id).assignees)).toEqual([cy.userId])
+        expect(now(both.id).version).toBeGreaterThan(was(both.id).version)
+        expect(now(boOnly.id)).toMatchObject({ assignees: [], archived: true })
+        expect(now(boOnly.id).version).toBeGreaterThan(was(boOnly.id).version)
+        expect(now(cyOnly.id)).toEqual(was(cyOnly.id))
+        expect(now(nobody.id)).toEqual(was(nobody.id))
+        expect(await right(store.loadBoard(other.board.id))).toEqual(
+          otherBefore
+        )
+      })
     })
 
     describe('setPositions', () => {

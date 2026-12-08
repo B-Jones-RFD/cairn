@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyChanges,
   archivedCards,
+  assignedCount,
   archivedLists,
   cardsInList,
   endOfList,
@@ -237,6 +238,25 @@ describe('isOverdue', () => {
   it('is never overdue with no due date or when archived', () => {
     expect(isOverdue(due(null), '2026-12-08')).toBe(false)
     expect(isOverdue(due('2026-01-01', true), '2026-12-08')).toBe(false)
+  })
+})
+
+describe('assignedCount', () => {
+  it('counts the cards a member is assigned to, archived ones included, by userId', () => {
+    const dee = { userId: 4, email: MemberId('dee@example.com'), name: 'Dee' }
+    const eve = { userId: 5, email: MemberId('eve@example.com'), name: 'Eve' }
+    const d = data(
+      [list(1, 'V')],
+      [
+        { ...card(1, 1, 'G'), assignees: [dee, eve] },
+        { ...card(2, 1, 'O', true), assignees: [{ ...dee, name: 'D' }] },
+        { ...card(3, 1, 'V'), assignees: [eve] },
+        card(4, 1, 'k'),
+      ]
+    )
+    expect(assignedCount(d, dee)).toBe(2)
+    expect(assignedCount(d, eve)).toBe(2)
+    expect(assignedCount(data([]), dee)).toBe(0)
   })
 })
 
@@ -517,6 +537,19 @@ describe('placeDrop', () => {
     })
   })
 
+  it('places a single key clear of an archived item between the visible neighbours', () => {
+    const all = [
+      { id: 1, position: 'G' },
+      { id: 2, position: 'O' },
+      { id: 3, position: 'V' },
+    ]
+    const visible = [all[0]!, all[2]!]
+    // Between G and V alone, the key would be O: the archived item's key.
+    const result = ok(placeDrop(all, visible, 9, 1))
+    expect(result.kind).toBe('single')
+    expect(result.position > 'G' && result.position < 'O').toBe(true)
+  })
+
   it('rebalances between tied neighbours', () => {
     const all = [
       { id: 1, position: 'V' },
@@ -563,6 +596,28 @@ describe('placeDrop', () => {
         index: fc.integer({ min: -2, max: 30 }),
       })
     )
+
+  it('never gives a single key equal to any key in the container, archived ones included', () => {
+    fc.assert(
+      fc.property(container, ({ items, dragged, index }) => {
+        const visible = items.filter((i) => !i.archived).sort(byKey)
+        const result = ok(placeDrop(items, visible, dragged, index))
+        if (result.kind !== 'single') return
+        for (const item of items)
+          if (item.id !== dragged)
+            expect(item.position).not.toBe(result.position)
+        // And it still shows at `index` among the visible items.
+        const shown = visible.filter((i) => i.id !== dragged)
+        const at = Math.max(0, Math.min(index, shown.length))
+        const before = shown[at - 1]
+        const after = shown[at]
+        if (before !== undefined)
+          expect(before.position < result.position).toBe(true)
+        if (after !== undefined)
+          expect(result.position < after.position).toBe(true)
+      })
+    )
+  })
 
   it('always places the dragged item at the index, keeping every other order', () => {
     fc.assert(

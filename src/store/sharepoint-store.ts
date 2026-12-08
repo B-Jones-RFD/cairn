@@ -17,8 +17,14 @@
  *   entity type, read once per list and cached), then re-reads the board's
  *   lists or cards to return the changed ones.
  * - Before writing it makes the same checks as `MemoryStore` (blank titles,
- *   position keys, due dates, a list on the board named), so both adapters
- *   give the same `invalid` errors.
+ *   position keys, due dates, a list on the board named, and the rules in
+ *   `checks.ts`: assignees must be members, no cards into archived lists, at
+ *   least one member), so both adapters give the same `invalid` errors.
+ * - `updateBoard` with a `members` patch that removes people first unassigns
+ *   them from every card on the board that has them, archived ones included,
+ *   in one `$batch`, and then `MERGE`s the board. Cards first: if the board
+ *   write then fails, the people are unassigned but still members, which
+ *   breaks no rule. Not atomic: a failed part fails the call.
  * - Reads page through `odata.nextLink`, 5000 items at a time.
  * - `siteUsers` reads `_api/web/siteusers` (users only, hidden ones left out)
  *   in one request of up to 5000.
@@ -83,7 +89,17 @@ import type {
   StoreError,
   StoreResult,
 } from './board-store.port.js'
-import { checkDue, checkPosition, checkTitle, invalid } from './checks.js'
+import {
+  checkAssignees,
+  checkDue,
+  checkListOpen,
+  checkMembers,
+  checkPosition,
+  checkTitle,
+  invalid,
+  removedMembers,
+  withoutPeople,
+} from './checks.js'
 
 /**
  * Why {@link openSharePointStore} couldn't open the store.
@@ -700,6 +716,45 @@ const sharePointStore = (client: SpClient): BoardStore => {
     must(invalid<void>(`${entity} ${id} is not on board ${boardId}`))
   }
 
+  /**
+   * Take `removed` off every card on board `boardId` that has any of them,
+   * archived ones included: one `$batch` of `MERGE`s for the cards that
+   * change, none if no card does.
+   */
+  const unassign = async (
+    boardId: BoardId,
+    removed: readonly Member[]
+  ): Promise<void> => {
+    const changes = (await readAll('cards', cardDecoder, onBoard(boardId)))
+      .map((c) => ({
+        id: c.id,
+        assignees: withoutPeople(c.assignees, removed),
+      }))
+      .flatMap(({ id, assignees }) =>
+        assignees === null ? [] : [{ id, assignees }]
+      )
+    if (changes.length === 0) return
+    const cardType = await entityType('cards')
+    must(
+      (
+        await client
+          .batch(
+            changes.map(({ id, assignees }) => ({
+              path: `${itemsPath('cards')}(${id})`,
+              entityType: cardType,
+              // Batch parts are verbose, where a multi-person field takes `{ results }`.
+              body: {
+                [rest(FIELDS.assignees)]: {
+                  results: assignees.map((m) => m.userId),
+                },
+              },
+            }))
+          )
+          .run()
+      ).mapLeft((e) => toStoreError(e, null))
+    )
+  }
+
   let me: Member | null = null
   const currentUser = async (): Promise<Member> => {
     if (me === null)
@@ -762,7 +817,7 @@ const sharePointStore = (client: SpClient): BoardStore => {
     createCard: ({ boardId, listId, title, position }) =>
       guard(async () => {
         await readBoard(boardId)
-        await listOn(boardId, listId)
+        must(checkListOpen(await listOn(boardId, listId)))
         must(checkTitle(title).bind(() => checkPosition(position)))
         const created = await create('cards', {
           Title: title,
@@ -776,7 +831,14 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
     updateBoard: (boardId, patch) =>
       guard(async () => {
-        must(checkTitle(patch.title))
+        must(checkTitle(patch.title).bind(() => checkMembers(patch.members)))
+        if (patch.members !== undefined) {
+          const removed = removedMembers(
+            (await readBoard(boardId)).members,
+            patch.members
+          )
+          if (removed.length > 0) await unassign(boardId, removed)
+        }
         await merge('boards', 'board', boardId, boardFields(patch))
         return readBoard(boardId)
       }),
@@ -790,9 +852,14 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
     updateCard: (cardId, patch) =>
       guard(async () => {
-        if (patch.listId !== undefined) {
+        if (patch.listId !== undefined || patch.assignees !== undefined) {
           const card = await readCard(cardId)
-          await listOn(card.boardId, patch.listId)
+          if (patch.listId !== undefined)
+            must(checkListOpen(await listOn(card.boardId, patch.listId)))
+          if (patch.assignees !== undefined) {
+            const board = await readBoard(card.boardId)
+            must(checkAssignees(card.assignees, patch.assignees, board.members))
+          }
         }
         must(
           checkTitle(patch.title)
@@ -814,7 +881,7 @@ const sharePointStore = (client: SpClient): BoardStore => {
           c.listId === undefined ? [] : [c.listId]
         )
         const lists =
-          listChanges.length > 0 || targets.length > 0
+          listChanges.length > 0 || cardChanges.length > 0
             ? await readAll('lists', listDecoder, onBoard(boardId))
             : []
         const cards =
@@ -829,6 +896,15 @@ const sharePointStore = (client: SpClient): BoardStore => {
           await requireOn(cardIds, boardId, 'card', id)
         for (const listId of targets)
           await requireOn(listIds, boardId, 'list', listId)
+        // Every card lands in an open list: its new one, or the one it is in.
+        const listById = new Map<number, CardList>(lists.map((l) => [l.id, l]))
+        const cardById = new Map<number, Card>(cards.map((c) => [c.id, c]))
+        for (const c of cardChanges) {
+          const target = listById.get(
+            c.listId ?? cardById.get(c.id)?.listId ?? -1
+          )
+          if (target !== undefined) must(checkListOpen(target))
+        }
         if (listChanges.length === 0 && cardChanges.length === 0)
           return { lists: [], cards: [] }
 

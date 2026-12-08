@@ -19,6 +19,8 @@
  * without undoing the ones before, as SharePoint does; each must name its
  * list's `ListItemEntityTypeFullName` (`SP.Data.<Title>ListItem`), which
  * `_api/web/lists/getbytitle('…')?$select=ListItemEntityTypeFullName` reads.
+ * Batch parts are verbose, so a multi-value field must come as
+ * `{ results: [...] }` (stored as the array); a bare array is refused.
  *
  * @module
  */
@@ -246,7 +248,17 @@ export const fakeSite = ({
     if (list === undefined) return notFound(`List ${items[1]} does not exist`)
     if (merge.entityType !== entityTypeOf(list))
       return badRequest(`wrong entity type ${merge.entityType}`)
-    return respond('POST', merge.path, merge.body, 'MERGE')
+    const body: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(merge.body)) {
+      if (Array.isArray(value))
+        return badRequest(`${key}: a verbose multi-value needs { results }`)
+      const results =
+        typeof value === 'object' && value !== null
+          ? (value as { results?: unknown }).results
+          : undefined
+      body[key] = Array.isArray(results) ? results : value
+    }
+    return respond('POST', merge.path, body, 'MERGE')
   }
 
   const byId = (id: string): FakeList | undefined =>

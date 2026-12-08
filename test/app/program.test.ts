@@ -612,6 +612,112 @@ describe('members', () => {
   })
 })
 
+/** A store that counts its `changesSince` calls (the board's polls). */
+const polls = (inner: BoardStore = peopled()) => {
+  const calls = { changesSince: 0 }
+  const store: BoardStore = {
+    ...inner,
+    changesSince: (boardId, cursor) => {
+      calls.changesSince += 1
+      return inner.changesSince(boardId, cursor)
+    },
+  }
+  return { store, calls }
+}
+
+describe('removing members', () => {
+  it('asks before removing a member with cards, then shows the cards unassigned after an immediate poll', async () => {
+    const { store, calls } = polls()
+    const { a, one, two } = await editing(store)
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    await send(a, { kind: 'BoardEdited', patch: { members: [ann, bo] } })
+    await send(a, { kind: 'CardEdited', card: one, patch: { assignees: [bo] } })
+    await send(a, {
+      kind: 'CardEdited',
+      card: two,
+      patch: { assignees: [ann, bo] },
+    })
+    await send(a, { kind: 'CardEdited', card: two, patch: { archived: true } })
+
+    await send(a, { kind: 'MemberRemoveRequested', member: bo })
+    expect(screen(a, 'board').removing).toEqual(bo)
+    expect(screen(a, 'board').data.board.members).toEqual([ann, bo])
+    await send(a, { kind: 'MemberRemoveCancelled' })
+    expect(screen(a, 'board').removing).toBe(null)
+    expect((await stored(a)).board.members).toEqual([ann, bo])
+
+    await send(a, { kind: 'MemberRemoveRequested', member: bo })
+    const before = calls.changesSince
+    await send(a, { kind: 'MemberRemoveConfirmed' })
+    const model = screen(a, 'board')
+    expect(model.removing).toBe(null)
+    expect(model.data.board.members).toEqual([ann])
+    // No tick was sent: the save polled at once.
+    expect(calls.changesSince).toBe(before + 1)
+    expect(cardOf(a, one).assignees).toEqual([])
+    expect(cardOf(a, two).assignees).toEqual([ann])
+    expect(await stored(a)).toEqual(model.data)
+  })
+
+  it('removes a member with no cards without asking', async () => {
+    const { a } = await editing()
+    await send(a, { kind: 'BoardEdited', patch: { members: [ann, bo, cy] } })
+    await send(a, { kind: 'MemberRemoveRequested', member: cy })
+    const model = screen(a, 'board')
+    expect(model.removing).toBe(null)
+    expect(model.data.board.members).toEqual([ann, bo])
+    expect((await stored(a)).board.members).toEqual([ann, bo])
+  })
+
+  it('can’t remove the last member', async () => {
+    const { a } = await editing()
+    const model = screen(a, 'board')
+    const [next, cmd] = a.program.update(
+      { kind: 'MemberRemoveRequested', member: ann },
+      model
+    )
+    expect(next).toBe(model)
+    expect(cmd).toEqual(Cmd.none)
+  })
+
+  it('closing the dialog drops a removal waiting to be confirmed', async () => {
+    const { a, one } = await editing()
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    await send(a, { kind: 'BoardEdited', patch: { members: [ann, bo] } })
+    await send(a, { kind: 'CardEdited', card: one, patch: { assignees: [bo] } })
+    await send(a, { kind: 'MemberRemoveRequested', member: bo })
+    await send(a, { kind: 'PanelClosed' })
+    expect(screen(a, 'board').removing).toBe(null)
+    await send(a, { kind: 'MemberRemoveConfirmed' })
+    expect((await stored(a)).board.members).toEqual([ann, bo])
+  })
+
+  it('polls again when a member change is saved while a poll is in flight', async () => {
+    const { store, calls } = polls()
+    const { a, one } = await editing(store)
+    await send(a, { kind: 'BoardEdited', patch: { members: [ann, bo] } })
+    await send(a, { kind: 'CardEdited', card: one, patch: { assignees: [bo] } })
+
+    // A poll starts, and its answer is held back.
+    const [polling, held] = a.program.update({ kind: 'PollTick' }, a.model)
+    a.model = polling
+    expect(screen(a, 'board').polling).toBe(true)
+    await send(a, {
+      kind: 'MemberRemoveRequested',
+      member: bo,
+    })
+    await send(a, { kind: 'MemberRemoveConfirmed' })
+    expect(screen(a, 'board').pollAgain).toBe(true)
+
+    const before = calls.changesSince
+    await settle(a, held)
+    expect(calls.changesSince).toBe(before + 2)
+    const model = screen(a, 'board')
+    expect(model).toMatchObject({ polling: false, pollAgain: false })
+    expect(cardOf(a, one).assignees).toEqual([])
+  })
+})
+
 /** A store that records every `updateList` and `updateCard` call. */
 const recording = (inner: BoardStore = peopled()) => {
   const calls: { entity: 'list' | 'card'; id: number; patch: object }[] = []

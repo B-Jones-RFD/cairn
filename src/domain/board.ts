@@ -241,13 +241,15 @@ export type Rebalance =
  * display order. The dragged item is left out of both if it is there, so
  * `index` counts as in {@link positionAt}.
  *
- * When {@link positionAt} gives a key of at most
- * {@link MAX_DROP_KEY_LENGTH} characters, that is the `single` answer.
- * Otherwise (tied neighbours, or a key grown too long) every item in `all`,
- * in its current order (key, then id), gets a key from `spreadKeys`, and the
- * dragged item goes between its new visible neighbour before and the next
- * item of `all` after that, so it ties with nothing, archived items keep
- * their place, and it still shows at `index`.
+ * The `single` answer is a key between the visible neighbour before `index`
+ * and the next item of `all` after that one (archived included), so it never
+ * equals any key in the container, archived ones included, and still shows
+ * at `index`. When no key fits there (tied neighbours) or it would be longer
+ * than {@link MAX_DROP_KEY_LENGTH} characters, every item in `all`, in its
+ * current order (key, then id), gets a key from `spreadKeys`, and the
+ * dragged item goes between the same two neighbours' new keys, so it ties
+ * with nothing, archived items keep their place, and it still shows at
+ * `index`.
  */
 export const placeDrop = (
   all: readonly Placed[],
@@ -256,21 +258,21 @@ export const placeDrop = (
   index: number
 ): Either<PositionError, Rebalance> => {
   const shown = visible.filter((item) => item.id !== draggedId)
-  const single = positionAt(shown, index)
-  if (
-    single.isRight() &&
-    single.getOrElse(() => '').length <= MAX_DROP_KEY_LENGTH
-  )
-    return single.map((position): Rebalance => ({ kind: 'single', position }))
   const others = all.filter((item) => item.id !== draggedId).sort(byPosition)
-  const keys = spreadKeys(others.length)
-  const fresh = new Map<number, string>()
-  others.forEach((item, i) => fresh.set(item.id, keys[i] ?? item.position))
   const i = Math.max(0, Math.min(Math.trunc(index), shown.length))
   const before = shown[i - 1]
   const at =
     before === undefined ? 0 : others.findIndex((o) => o.id === before.id) + 1
   const after = others[at]
+  const single = keyBetween(before?.position ?? null, after?.position ?? null)
+  if (
+    single.isRight() &&
+    single.getOrElse(() => '').length <= MAX_DROP_KEY_LENGTH
+  )
+    return single.map((position): Rebalance => ({ kind: 'single', position }))
+  const keys = spreadKeys(others.length)
+  const fresh = new Map<number, string>()
+  others.forEach((item, k) => fresh.set(item.id, keys[k] ?? item.position))
   const positions = new Map<number, string>()
   for (const item of others) {
     const key = fresh.get(item.id)
@@ -312,6 +314,14 @@ export const archivedCards = (data: BoardData): readonly CardGroup[] =>
  */
 export const isOverdue = (card: Card, today: string): boolean =>
   card.due !== null && card.due < today && !card.archived
+
+/**
+ * How many of the board's cards have `member` assigned, archived ones
+ * included: how many removing them from the board unassigns.
+ */
+export const assignedCount = (data: BoardData, member: Member): number =>
+  data.cards.filter((c) => c.assignees.some((m) => m.userId === member.userId))
+    .length
 
 /**
  * Up to two capital letters for a member's avatar, from `name`: the first

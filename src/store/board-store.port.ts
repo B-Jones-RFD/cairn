@@ -32,7 +32,9 @@ import type { BoardId, CardId, ListId } from '../domain/ids.js'
  *
  * - `not-found`: no `entity` with item ID `id`.
  * - `invalid`: the request was refused (a blank title, a bad position key, a
- *   list or card on a different board than the one named).
+ *   list or card on a different board than the one named, or a business rule:
+ *   assigning a non-member, a card into an archived list, a board with no
+ *   members). `message` says why, in words the banner can show.
  * - `unavailable`: the store couldn't be reached or answered with something
  *   unreadable (network, HTTP or decode failures).
  */
@@ -140,20 +142,32 @@ export type BoardStore = {
   readonly createBoard: (input: NewBoard) => StoreResult<Board>
   /** Create a list on a board. */
   readonly createList: (input: NewList) => StoreResult<CardList>
-  /** Create a card in a list. `invalid` if the list is on another board. */
+  /** Create a card in a list. `invalid` if the list is on another board or archived. */
   readonly createCard: (input: NewCard) => StoreResult<Card>
-  /** Change the named fields of a board. */
+  /**
+   * Change the named fields of a board. `members: []` is `invalid`. A
+   * `members` patch that drops people first unassigns them from every card
+   * on the board, archived ones included (those cards go up a version), then
+   * updates the board; it returns only the board, so poll to see the cards.
+   * Not atomic: a failure part way can leave people unassigned but still
+   * members.
+   */
   readonly updateBoard: (id: BoardId, patch: BoardPatch) => StoreResult<Board>
   /** Change the named fields of a list. */
   readonly updateList: (id: ListId, patch: ListPatch) => StoreResult<CardList>
-  /** Change the named fields of a card. */
+  /**
+   * Change the named fields of a card. `invalid` if `listId` names an archived
+   * list, or `assignees` adds someone who is neither a board member nor
+   * already assigned.
+   */
   readonly updateCard: (id: CardId, patch: CardPatch) => StoreResult<Card>
   /**
    * Set several positions on board `boardId` at once (and, for a card, its
    * list when `listId` is given). Every position, every id and every
    * `listId` is checked first: a bad key is `invalid`, an unknown id
-   * `not-found`, and a list or card on another board `invalid`, and then
-   * nothing is written. Returns the changed lists and cards, each at a
+   * `not-found`, a list or card on another board `invalid`, and a card
+   * that would end up in an archived list (its new `listId`, or the list it
+   * is in) `invalid`, and then nothing is written. Returns the changed lists and cards, each at a
    * higher `version`. Not atomic once checked: a store failure part way can
    * leave some positions saved.
    */

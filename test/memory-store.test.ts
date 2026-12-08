@@ -16,6 +16,12 @@ const right = async <A>(io: StoreResult<A>): Promise<A> =>
     throw new Error(JSON.stringify(error))
   })
 
+/** Two site users besides Ann, for the contract's member rules. */
+const others: readonly Member[] = [
+  { userId: 12, email: MemberId('bo@example.com'), name: 'Bo' },
+  { userId: 15, email: MemberId('cy@example.com'), name: 'Cy' },
+]
+
 /** A clock that ticks 1 s on each read. */
 const ticking = () => {
   let t = Date.UTC(2026, 11, 8)
@@ -32,17 +38,24 @@ boardStoreContract('MemoryStore (ticking clock)', () => {
   const auto = ticking()
   let offset = 0
   return {
-    store: memoryStore({ user: ann, now: () => auto() + offset }),
+    store: memoryStore({
+      user: ann,
+      users: others,
+      now: () => auto() + offset,
+    }),
     tick: (ms) => void (offset += ms),
   }
 })
 boardStoreContract('MemoryStore (stopped clock)', () => ({
-  store: memoryStore({ user: ann, now: () => 0 }),
+  store: memoryStore({ user: ann, users: others, now: () => 0 }),
   tick: () => undefined,
 }))
 boardStoreContract('MemoryStore (manual clock)', () => {
   const clock = manual()
-  return { store: memoryStore({ user: ann, now: clock.now }), tick: clock.tick }
+  return {
+    store: memoryStore({ user: ann, users: others, now: clock.now }),
+    tick: clock.tick,
+  }
 })
 
 describe('MemoryStore', () => {

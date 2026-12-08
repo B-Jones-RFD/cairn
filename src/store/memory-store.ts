@@ -10,6 +10,9 @@
  * `version` 1 and goes up by one on each update, as SharePoint's
  * `owshiddenversion` does.
  *
+ * It enforces the same rules as `SharePointStore` (see `checks.ts`), and
+ * applies a member removal, with its unassignments, all at once.
+ *
  * Nothing persists: a reload starts empty.
  *
  * @module
@@ -31,7 +34,17 @@ import type {
   StoreError,
   StoreResult,
 } from './board-store.port.js'
-import { checkDue, checkPosition, checkTitle, invalid } from './checks.js'
+import {
+  checkAssignees,
+  checkDue,
+  checkListOpen,
+  checkMembers,
+  checkPosition,
+  checkTitle,
+  invalid,
+  removedMembers,
+  withoutPeople,
+} from './checks.js'
 
 /** How to build a {@link memoryStore}. */
 export type MemoryStoreOptions = {
@@ -184,6 +197,7 @@ export const memoryStore = ({
       defer(() =>
         board(boardId)
           .bind(() => listOn(boardId, listId))
+          .bind(checkListOpen)
           .bind(() => checkTitle(title))
           .bind(() => checkPosition(position))
           .map(() => {
@@ -208,16 +222,35 @@ export const memoryStore = ({
     updateBoard: (id, patch) =>
       defer(() =>
         board(id).bind((b) =>
-          checkTitle(patch.title).map(() => {
-            const updated: Board = {
-              ...b,
-              ...pick(patch, ['title', 'description', 'members', 'archived']),
-              modified: stamp(),
-              version: b.version + 1,
-            }
-            boards.set(id, updated)
-            return updated
-          })
+          checkTitle(patch.title)
+            .bind(() => checkMembers(patch.members))
+            .map(() => {
+              // Unassign removed members from the board's cards, archived ones included.
+              const removed =
+                patch.members === undefined
+                  ? []
+                  : removedMembers(b.members, patch.members)
+              if (removed.length > 0)
+                for (const c of cards.values()) {
+                  if (c.boardId !== id) continue
+                  const assignees = withoutPeople(c.assignees, removed)
+                  if (assignees === null) continue
+                  cards.set(c.id, {
+                    ...c,
+                    assignees,
+                    modified: stamp(),
+                    version: c.version + 1,
+                  })
+                }
+              const updated: Board = {
+                ...b,
+                ...pick(patch, ['title', 'description', 'members', 'archived']),
+                modified: stamp(),
+                version: b.version + 1,
+              }
+              boards.set(id, updated)
+              return updated
+            })
         )
       ),
 
@@ -244,8 +277,15 @@ export const memoryStore = ({
         card(id).bind((c) =>
           (patch.listId === undefined
             ? ok<void>(undefined)
-            : listOn(c.boardId, patch.listId).map((): void => undefined)
+            : listOn(c.boardId, patch.listId).bind(checkListOpen)
           )
+            .bind(() =>
+              patch.assignees === undefined
+                ? ok<void>(undefined)
+                : board(c.boardId).bind((b) =>
+                    checkAssignees(c.assignees, patch.assignees, b.members)
+                  )
+            )
             .bind(() => checkTitle(patch.title))
             .bind(() => checkPosition(patch.position))
             .bind(() => checkDue(patch.due))
@@ -293,6 +333,12 @@ export const memoryStore = ({
           ...cardChanges.map((c) => onBoard(card(c.id), `card ${c.id}`)),
           ...cardChanges.flatMap((c) =>
             c.listId === undefined ? [] : [listOn(boardId, c.listId)]
+          ),
+          // Every card lands in an open list: its new one, or the one it is in.
+          ...cardChanges.map((c) =>
+            onBoard(card(c.id), `card ${c.id}`).bind((found) =>
+              list(c.listId ?? found.listId).bind(checkListOpen)
+            )
           ),
         ]
         return Either.traverse(checks, (check) => check).map(

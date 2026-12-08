@@ -198,7 +198,8 @@ export function BoardView({
       )}
       {model.panel === 'members' ? (
         <MembersDialog
-          board={board}
+          data={data}
+          removing={model.removing}
           siteUsers={model.siteUsers}
           busy={busy}
           dispatch={dispatch}

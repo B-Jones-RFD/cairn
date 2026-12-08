@@ -7,9 +7,11 @@ the site, and it reads and writes the lists through SharePoint's REST API as the
 Status: spike. The domain model, the `BoardStore` port and both adapters are tested. The app (board
 list, create a board, lists and cards; editing boards, lists and cards in place and in a card dialog,
 members, archive and restore, drag-and-drop to reorder lists and cards, with a drop that finds no short key
-rebalancing its container in one `$batch`) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
+rebalancing its container in one `$batch`; removing a member unassigns them from the board's cards) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
 production build. A separate setup page checks, creates and deletes the lists. While the tab is visible, the
-board list and an open board poll every 15 s (`src/app/subs.ts`; a board uses `changesSince`).
+board list and an open board poll every 15 s (`src/app/subs.ts`; a board uses `changesSince`). Both stores
+enforce the business rules in `src/store/checks.ts`: assignees must be board members, no cards into archived
+lists, and a board keeps at least one member.
 
 ## How work arrives
 

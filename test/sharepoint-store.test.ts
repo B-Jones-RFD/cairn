@@ -14,7 +14,13 @@ import {
   type OpenError,
 } from '../src/store/sharepoint-store.js'
 import { boardStoreContract } from './board-store.contract.js'
-import { ANN, BATCH, fakeSite, type FakeSite } from './sharepoint/fake-site.js'
+import {
+  ANN,
+  BATCH,
+  fakeSite,
+  type FakeSite,
+  type FakeUser,
+} from './sharepoint/fake-site.js'
 
 const START = Date.UTC(2026, 11, 8, 12, 0, 0, 300)
 
@@ -91,15 +97,36 @@ const boardWithCard = async (store: BoardStore) => {
   return { board, list, card }
 }
 
+/** Bo and Cy, two site users besides Ann. */
+const BO: FakeUser = {
+  Id: 12,
+  Title: 'Bo Park',
+  Email: 'bo@example.com',
+  LoginName: 'i:0#.w|corp\\bo',
+}
+const CY: FakeUser = {
+  Id: 3,
+  Title: 'Cy Diaz',
+  Email: 'cy@example.com',
+  LoginName: 'i:0#.w|corp\\cy',
+}
+
+/** {@link cairnSite} with Bo and Cy as site users too. */
+const peopledSite = (now?: () => number): FakeSite => {
+  const site = cairnSite(now)
+  site.users.push({ ...BO }, { ...CY })
+  return site
+}
+
 boardStoreContract('SharePointStore (stopped clock)', async () => {
   let t = START
-  const site = cairnSite(() => t)
+  const site = peopledSite(() => t)
   return { store: await opened(site.client), tick: (ms) => void (t += ms) }
 })
 
 boardStoreContract('SharePointStore (ticking clock)', async () => {
   let t = START
-  const site = cairnSite(() => (t += 700))
+  const site = peopledSite(() => (t += 700))
   return { store: await opened(site.client), tick: (ms) => void (t += ms) }
 })
 
@@ -540,5 +567,120 @@ describe('SharePointStore', () => {
     const loaded = await right(store.loadBoard(board.id))
     expect(loaded.lists[0]?.position).toBe('U')
     expect(loaded.cards[0]?.position).toBe('V')
+  })
+
+  describe('removing a member', () => {
+    /** A board whose members are Ann, Bo and Cy, with three cards. */
+    const peopledBoard = async () => {
+      const site = peopledSite()
+      const store = await opened(site.client)
+      const users = await right(store.siteUsers())
+      const person = (id: number) => {
+        const found = users.find((u) => u.userId === id)
+        if (found === undefined) throw new Error(`no user ${id}`)
+        return found
+      }
+      const [ann, bo, cy] = [person(ANN.Id), person(BO.Id), person(CY.Id)]
+      const { board, list, card } = await boardWithCard(store)
+      await right(store.updateBoard(board.id, { members: [ann, bo, cy] }))
+      const more = async (title: string, position: string) =>
+        right(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title,
+            position,
+          })
+        )
+      const annOnly = await more('Ann only', 'k')
+      const boArchived = await more('Bo archived', 'O')
+      await right(store.updateCard(card.id, { assignees: [bo, cy] }))
+      await right(store.updateCard(annOnly.id, { assignees: [ann] }))
+      await right(store.updateCard(boArchived.id, { assignees: [bo] }))
+      await right(store.updateCard(boArchived.id, { archived: true }))
+      return { site, store, ann, bo, cy, board, card, annOnly, boArchived }
+    }
+
+    const cardPath = (id: number) =>
+      `_api/web/lists/getbytitle('CairnCards')/items(${id})`
+
+    it('sends one $batch with only the changed cards, then MERGEs the board', async () => {
+      const { site, store, ann, cy, board, card, boArchived } =
+        await peopledBoard()
+      const writes = site.writes.length
+      await right(store.updateBoard(board.id, { members: [ann, cy] }))
+      expect(site.writes.slice(writes)).toEqual([
+        {
+          path: BATCH,
+          body: [
+            {
+              path: cardPath(card.id),
+              entityType: 'SP.Data.CairnCardsListItem',
+              body: { CairnAssigneesId: { results: [CY.Id] } },
+            },
+            {
+              path: cardPath(boArchived.id),
+              entityType: 'SP.Data.CairnCardsListItem',
+              body: { CairnAssigneesId: { results: [] } },
+            },
+          ],
+          verbose: true,
+          method: undefined,
+        },
+        {
+          path: `_api/web/lists/getbytitle('CairnBoards')/items(${board.id})`,
+          body: { CairnMembersId: [ANN.Id, CY.Id] },
+          verbose: false,
+          method: 'MERGE',
+        },
+      ])
+    })
+
+    it('sends no $batch when the removed member has no cards', async () => {
+      const { site, store, ann, bo, cy, board, card } = await peopledBoard()
+      await right(store.updateCard(card.id, { assignees: [cy] }))
+      await right(store.updateCard(card.id, { assignees: [bo] }))
+      // Cy is now on no card.
+      const writes = site.writes.length
+      await right(store.updateBoard(board.id, { members: [ann, bo] }))
+      expect(site.writes.slice(writes).map((w) => w.path)).toEqual([
+        `_api/web/lists/getbytitle('CairnBoards')/items(${board.id})`,
+      ])
+    })
+
+    it('leaves the board unchanged and returns a Left when a batch part fails', async () => {
+      const { site, store, ann, cy, board, boArchived } = await peopledBoard()
+      const before = await right(store.loadBoard(board.id))
+      site.failOn = {
+        fragment: `CairnCards')/items(${boArchived.id})`,
+        error: { kind: 'http', status: 500, code: null, message: 'boom' },
+      }
+      expect(
+        await left(store.updateBoard(board.id, { members: [ann, cy] }))
+      ).toMatchObject({ kind: 'unavailable' })
+      site.failOn = null
+      expect((await right(store.loadBoard(board.id))).board).toEqual(
+        before.board
+      )
+    })
+
+    it('keeps an ex-member already assigned, but refuses adding a non-member', async () => {
+      const { site, store, ann, bo, cy, board, annOnly } = await peopledBoard()
+      await right(store.updateBoard(board.id, { members: [ann] }))
+      // Written before the rules: Bo is still on a card, as an ex-member.
+      item(site, 'CairnCards', annOnly.id)['CairnAssigneesId'] = [ANN.Id, BO.Id]
+      const kept = await right(
+        store.updateCard(annOnly.id, { assignees: [bo] })
+      )
+      expect(kept.assignees.map((m) => m.userId)).toEqual([BO.Id])
+      const writes = site.writes.length
+      expect(
+        await left(store.updateCard(annOnly.id, { assignees: [bo, cy] }))
+      ).toEqual({
+        kind: 'invalid',
+        message: 'Only board members can be assigned',
+      })
+      expect(site.writes).toHaveLength(writes)
+    })
   })
 })

@@ -74,6 +74,8 @@ const board = (visible: boolean, failures = 0): Model => ({
   panel: null,
   siteUsers: null,
   saving: [],
+  removing: null,
+  pollAgain: false,
   busy: false,
   error: null,
   visible,

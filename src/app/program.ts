@@ -41,6 +41,13 @@
  * row show a "retrying" note and slow the timer, until a poll succeeds. A
  * board that is no longer found returns to the board list.
  *
+ * **Members.** Removing a member unassigns them from the board's cards (the
+ * store does it, as part of the board update). When they have cards, the
+ * removal waits in `removing` until the user confirms it; the last member
+ * can't be removed. Once any member change is saved, the board polls at once
+ * (or again as soon as a poll in flight returns), so the unassigned cards
+ * show.
+ *
  * @module
  */
 
@@ -54,6 +61,7 @@ import {
 } from '@b-jones-rfd/tea-set'
 import {
   applyChanges,
+  assignedCount,
   cardsInList,
   endOfList,
   newer,
@@ -128,6 +136,14 @@ export type BoardScreen = Polling & {
   readonly siteUsers: readonly Member[] | 'loading' | null
   /** Edits not yet saved, oldest first. The first is with the store. */
   readonly saving: readonly Edit[]
+  /** A member whose removal (which unassigns them from cards) waits for the user to confirm. */
+  readonly removing: Member | null
+  /**
+   * Whether to poll again as soon as the poll in flight returns: a member
+   * change was saved after it started, so it may have missed the cards that
+   * change unassigned.
+   */
+  readonly pollAgain: boolean
   readonly busy: boolean
   readonly error: AppError | null
 }
@@ -220,6 +236,15 @@ export type Msg =
   | { readonly kind: 'CardClosed' }
   | { readonly kind: 'PanelOpened'; readonly panel: Panel }
   | { readonly kind: 'PanelClosed' }
+  /**
+   * Remove `member` from the open board. Ignored for the last member; asks
+   * first (`removing`) when they are assigned to any card.
+   */
+  | { readonly kind: 'MemberRemoveRequested'; readonly member: Member }
+  /** Go ahead with the removal waiting in `removing`. */
+  | { readonly kind: 'MemberRemoveConfirmed' }
+  /** Drop the removal waiting in `removing`. */
+  | { readonly kind: 'MemberRemoveCancelled' }
   | {
       readonly kind: 'SiteUsersLoaded'
       readonly result: Result<AppError, readonly Member[]>
@@ -541,6 +566,8 @@ export const appProgram = (env: AppEnv): AppProgram => {
     panel: null,
     siteUsers: null,
     saving: [],
+    removing: null,
+    pollAgain: false,
     busy: false,
     error: null,
   })
@@ -780,15 +807,20 @@ export const appProgram = (env: AppEnv): AppProgram => {
           replace(model.data, msg.result.value)
         )
         const next = rest[0]
-        return [
-          {
-            ...model,
-            data,
-            openCard: keepOpen(model.data, data, model.openCard),
-            saving: rest,
-          },
-          next === undefined ? none : send(next),
-        ]
+        const saved: BoardScreen = {
+          ...model,
+          data,
+          openCard: keepOpen(model.data, data, model.openCard),
+          saving: rest,
+        }
+        const sendNext = next === undefined ? none : send(next)
+        const done = model.saving[0]
+        if (done?.entity !== 'board' || done.patch.members === undefined)
+          return [saved, sendNext]
+        // A member change may have unassigned cards: fetch them now.
+        if (saved.polling) return [{ ...saved, pollAgain: true }, sendNext]
+        const [polled, pollCmd] = update({ kind: 'PollTick' }, saved)
+        return [polled, Cmd.batch(sendNext, pollCmd)]
       }
 
       case 'BoardReloaded': {
@@ -831,6 +863,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
           ...model,
           panel: msg.panel,
           openCard: null,
+          removing: null,
         }
         if (msg.panel !== 'members' || model.siteUsers !== null)
           return [opened, none]
@@ -845,7 +878,45 @@ export const appProgram = (env: AppEnv): AppProgram => {
 
       case 'PanelClosed':
         if (model.screen !== 'board') return [model, none]
-        return [{ ...model, panel: null }, none]
+        return [{ ...model, panel: null, removing: null }, none]
+
+      case 'MemberRemoveRequested': {
+        if (model.screen !== 'board' || model.busy) return [model, none]
+        const { members } = model.data.board
+        const { userId } = msg.member
+        if (members.length <= 1 || !members.some((m) => m.userId === userId))
+          return [model, none]
+        if (assignedCount(model.data, msg.member) > 0)
+          return [{ ...model, removing: msg.member }, none]
+        return update(
+          {
+            kind: 'BoardEdited',
+            patch: { members: members.filter((m) => m.userId !== userId) },
+          },
+          model
+        )
+      }
+
+      case 'MemberRemoveConfirmed': {
+        if (model.screen !== 'board' || model.removing === null)
+          return [model, none]
+        const { userId } = model.removing
+        const { members } = model.data.board
+        const cleared: BoardScreen = { ...model, removing: null }
+        if (members.length <= 1 || !members.some((m) => m.userId === userId))
+          return [cleared, none]
+        return update(
+          {
+            kind: 'BoardEdited',
+            patch: { members: members.filter((m) => m.userId !== userId) },
+          },
+          cleared
+        )
+      }
+
+      case 'MemberRemoveCancelled':
+        if (model.screen !== 'board') return [model, none]
+        return [{ ...model, removing: null }, none]
 
       case 'SiteUsersLoaded':
         if (model.screen !== 'board' || model.siteUsers !== 'loading')
@@ -968,23 +1039,32 @@ export const appProgram = (env: AppEnv): AppProgram => {
         if (msg.result.kind === 'Err')
           return boardGone(msg.result.error, msg.boardId)
             ? backToBoards({ ...model, failures: 0 }, msg.result.error)
-            : [{ ...model, polling: false, failures: model.failures + 1 }, none]
+            : [
+                {
+                  ...model,
+                  polling: false,
+                  pollAgain: false,
+                  failures: model.failures + 1,
+                },
+                none,
+              ]
         const changes = msg.result.value
         // Queued edits go back over the store's versions, as after a save.
         const data = model.saving.reduce(
           applyEdit,
           applyChanges(model.data, changes)
         )
-        return [
-          {
-            ...model,
-            data,
-            cursor: changes.cursor,
-            polling: false,
-            failures: 0,
-          },
-          none,
-        ]
+        const polled: BoardScreen = {
+          ...model,
+          data,
+          cursor: changes.cursor,
+          polling: false,
+          pollAgain: false,
+          failures: 0,
+        }
+        return model.pollAgain
+          ? update({ kind: 'PollTick' }, polled)
+          : [polled, none]
       }
 
       case 'Failed':
