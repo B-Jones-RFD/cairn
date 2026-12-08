@@ -6,7 +6,6 @@
  */
 
 import { Either } from '@b-jones-rfd/func-help'
-import { decode as decodeHlc, type Hlc } from './hlc.js'
 import { MemberId } from './ids.js'
 import { isValidKey } from './position.js'
 
@@ -63,11 +62,13 @@ export const text: Decoder<string> = (input, path) =>
     s.trim().length > 0 ? ok(s) : fail(path, 'non-empty string')
   )
 
-/** A non-empty string turned into a branded id. */
+/** A store item ID (a positive integer) turned into a branded id. */
 export const id =
-  <T>(make: (s: string) => T): Decoder<T> =>
+  <T>(make: (n: number) => T): Decoder<T> =>
   (input, path) =>
-    text(input, path).map(make)
+    count(input, path).bind((n) =>
+      n > 0 ? ok(make(n)) : fail(path, 'item ID')
+    )
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -92,15 +93,6 @@ const isRealDate = (s: string): boolean => {
 export const isoDate: Decoder<string> = (input, path) =>
   string(input, path).bind((s) =>
     DATE.test(s) && isRealDate(s) ? ok(s) : fail(path, 'YYYY-MM-DD')
-  )
-
-export const hlc: Decoder<Hlc> = (input, path) =>
-  string(input, path).bind((s) =>
-    decodeHlc(s).mapLeft((): DecodeError => ({
-      kind: 'DecodeError',
-      path,
-      expected: 'encoded HLC',
-    }))
   )
 
 export const nullable =

@@ -1,9 +1,6 @@
+import { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import { Cmd, runCmd } from '@b-jones-rfd/tea-set'
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rename, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { AppEnv } from '../../src/app/env.js'
 import {
   appProgram,
@@ -11,339 +8,233 @@ import {
   type Model,
   type Msg,
 } from '../../src/app/program.js'
-import { boardView } from '../../src/domain/board.js'
-import type { DeviceId } from '../../src/domain/ids.js'
-import { loadReplica } from '../../src/local/replica-store.js'
-import { nodeFolder } from '../../src/sync/node-folder.js'
-import { defaultLimits } from '../../src/sync/replica.js'
+import {
+  cardsInList,
+  visibleLists,
+  type Member,
+} from '../../src/domain/board.js'
+import { BoardId, MemberId } from '../../src/domain/ids.js'
+import type {
+  BoardStore,
+  StoreError,
+} from '../../src/store/board-store.port.js'
+import { memoryStore } from '../../src/store/memory-store.js'
 
-let root = ''
-beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'cairn-app-'))
-})
-afterEach(async () => {
-  await rm(root, { recursive: true, force: true })
-})
+const ann: Member = {
+  userId: 7,
+  email: MemberId('ann@example.com'),
+  name: 'Ann',
+}
 
-/** One install: its program over a fake platform, and its current model. */
+/** The program over a store, and its current model. */
 type App = {
   readonly program: AppProgram
-  readonly env: AppEnv
-  readonly local: string
-  /** Answers for the folder picker, in order; `null` (or none left) is a cancel. */
-  readonly picks: (string | null)[]
+  readonly store: BoardStore
   model: Model
 }
 
-const install = (name: string): App => {
-  const local = join(root, `local-${name}`)
-  const picks: (string | null)[] = []
-  let n = 0
-  let t = 1_000
-  const env: AppEnv = {
-    local: nodeFolder(local),
-    boardFolder: nodeFolder,
-    pickFolder: async () => picks.shift() ?? null,
-    newId: () => `${name}-${++n}`,
-    now: () => ++t,
-    limits: defaultLimits,
-  }
+const fresh = (): BoardStore => {
+  let t = Date.UTC(2026, 11, 8)
+  return memoryStore({ user: ann, now: () => (t += 1000) })
+}
+
+const app = (store: BoardStore = fresh()): App => {
+  const env: AppEnv = { store }
   return {
     program: appProgram(env),
-    env,
-    local,
-    picks,
+    store,
     model: { screen: 'loading', error: null },
   }
 }
 
 /** Run `cmd` and feed every message it produces back through `update`. */
-const settle = async (app: App, cmd: Cmd<Msg>): Promise<void> => {
-  for (const msg of await runCmd(cmd)) await send(app, msg)
+const settle = async (a: App, cmd: Cmd<Msg>): Promise<void> => {
+  for (const msg of await runCmd(cmd)) await send(a, msg)
 }
 
 /** Dispatch `msg` and wait until every effect it starts has finished. */
-const send = async (app: App, msg: Msg): Promise<void> => {
-  const [model, cmd] = app.program.update(msg, app.model)
-  app.model = model
-  await settle(app, cmd)
+const send = async (a: App, msg: Msg): Promise<void> => {
+  const [model, cmd] = a.program.update(msg, a.model)
+  a.model = model
+  await settle(a, cmd)
 }
 
-/** Start the program, as on launch. */
-const launch = async (app: App): Promise<App> => {
-  const [model, cmd] = app.program.init()
-  app.model = model
-  await settle(app, cmd)
-  return app
-}
-
-/** A launched install with a profile. */
-const signedIn = async (
-  name: string,
-  email: string,
-  display: string
-): Promise<App> => {
-  const app = await launch(install(name))
-  await send(app, { kind: 'ProfileSubmitted', email, name: display })
-  return app
+/** Start the program, as on page load. */
+const launch = async (a: App = app()): Promise<App> => {
+  const [model, cmd] = a.program.init()
+  a.model = model
+  await settle(a, cmd)
+  return a
 }
 
 type Screen<S extends Model['screen']> = Extract<Model, { screen: S }>
 
-const screen = <S extends Model['screen']>(app: App, s: S): Screen<S> => {
-  expect(app.model.screen).toBe(s)
-  return app.model as Screen<S>
+const screen = <S extends Model['screen']>(a: App, s: S): Screen<S> => {
+  expect(a.model.screen).toBe(s)
+  return a.model as Screen<S>
 }
 
-const newFolder = async (name: string): Promise<string> => {
-  const path = join(root, name)
-  await mkdir(path, { recursive: true })
-  return path
-}
-
-const view = (app: App) => boardView(screen(app, 'board').saved.replica.board)
-
-const titles = (app: App) =>
-  view(app).lists.map((l) => ({
+/** Lists and their card titles, as the board view shows them. */
+const titles = (a: App) => {
+  const { data } = screen(a, 'board')
+  return visibleLists(data).map((l) => ({
     title: l.title,
-    cards: l.cards.map((c) => c.title),
+    cards: cardsInList(data, l.id).map((c) => c.title),
   }))
-
-/** The kinds of every op a device has written to the board folder, in order. */
-const kindsWritten = async (
-  folder: string,
-  device: DeviceId
-): Promise<string[]> => {
-  const dir = join(folder, 'devices', device)
-  const names = (await readdir(dir)).filter((n) => n.endsWith('.jsonl')).sort()
-  const kinds: string[] = []
-  for (const name of names)
-    for (const line of (await readFile(join(dir, name), 'utf8'))
-      .split('\n')
-      .filter((l) => l !== ''))
-      kinds.push((JSON.parse(line) as { kind: string }).kind)
-  return kinds
 }
 
-const create = async (app: App, title: string, folder: string) => {
-  app.picks.push(folder)
-  await send(app, { kind: 'CreateRequested', title })
-}
+/** A store whose `method` fails with `error`, or rejects if `error` is an `Error`. */
+const failing = (
+  method: keyof BoardStore,
+  error: StoreError | Error
+): BoardStore => ({
+  ...fresh(),
+  [method]: () =>
+    error instanceof Error
+      ? AsyncIO.from(() => Promise.reject(error))
+      : AsyncIO.of(Either.left<StoreError, never>(error)),
+})
 
-const joinFolder = async (app: App, folder: string) => {
-  app.picks.push(folder)
-  await send(app, { kind: 'JoinRequested' })
-}
+const offline: StoreError = { kind: 'unavailable', message: 'offline' }
 
-describe('profile', () => {
-  it('asks for a profile on first run', async () => {
-    const app = await launch(install('a'))
-    expect(screen(app, 'profile').error).toBe(null)
+describe('start', () => {
+  it('loads the current user and the boards', async () => {
+    const store = fresh()
+    await store.createBoard({ title: 'Existing' }).run()
+    const a = await launch(app(store))
+    const model = screen(a, 'boards')
+    expect(model.user).toEqual(ann)
+    expect(model.boards.map((b) => b.title)).toEqual(['Existing'])
+    expect(model.error).toBe(null)
   })
 
-  it('shows an error there for a bad email', async () => {
-    const app = await launch(install('a'))
-    await send(app, {
-      kind: 'ProfileSubmitted',
-      email: 'not-an-email',
-      name: 'Ann',
-    })
-    const model = screen(app, 'profile')
-    expect(model.busy).toBe(false)
-    expect(model.error).toMatchObject({
-      kind: 'InvalidInput',
-      error: { path: 'member' },
-    })
-  })
-
-  it('goes straight to the boards on the next launch', async () => {
-    await signedIn('a', 'Ann@Example.com', 'Ann')
-    const again = await launch(install('a'))
-    expect(screen(again, 'boards').profile).toMatchObject({
-      member: 'ann@example.com',
-      name: 'Ann',
+  it('shows a store error on the loading screen', async () => {
+    const a = await launch(app(failing('currentUser', offline)))
+    expect(screen(a, 'loading').error).toEqual({
+      kind: 'Store',
+      error: offline,
     })
   })
 })
 
-describe('creating a board', () => {
-  it('writes board.json, records BoardCreated and MemberJoined, saves and lists it', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    const folder = await newFolder('shared')
-    await create(app, ' Plans ', folder)
+describe('boards', () => {
+  it('creates a board, opens it empty, and lists it on the way back', async () => {
+    const a = await launch()
+    await send(a, { kind: 'CreateRequested', title: ' Plans ' })
+    const model = screen(a, 'board')
+    expect(model.data.board).toMatchObject({ title: 'Plans', members: [ann] })
+    expect(model.data.lists).toEqual([])
 
-    const model = screen(app, 'board')
-    expect(model.error).toBe(null)
-    expect(existsSync(join(folder, 'board.json'))).toBe(true)
-    expect(await kindsWritten(folder, model.profile.device)).toEqual([
-      'BoardCreated',
-      'MemberJoined',
-    ])
-    expect(view(app)).toMatchObject({
-      title: 'Plans',
-      members: [{ id: 'ann@example.com', name: 'Ann', active: true }],
-      lists: [],
-    })
-    const boardId = model.saved.replica.boardId
-    expect(existsSync(join(app.local, 'boards', `${boardId}.json`))).toBe(true)
-
-    await send(app, { kind: 'BackRequested' })
-    expect(screen(app, 'boards').boards).toEqual([
-      { boardId, title: 'Plans', folder },
-    ])
+    await send(a, { kind: 'BackRequested' })
+    expect(screen(a, 'boards').boards.map((b) => b.title)).toEqual(['Plans'])
   })
 
-  it('refuses a folder that already holds a board', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    const folder = await newFolder('shared')
-    await create(app, 'First', folder)
-    await send(app, { kind: 'BackRequested' })
-    await create(app, 'Second', folder)
-
-    const model = screen(app, 'boards')
+  it('refuses a blank title without calling the store', async () => {
+    const a = await launch()
+    await send(a, { kind: 'CreateRequested', title: '   ' })
+    const model = screen(a, 'boards')
     expect(model.busy).toBe(false)
     expect(model.error).toMatchObject({
-      kind: 'Board',
-      error: { kind: 'AlreadyABoard' },
-    })
-    expect(model.boards.map((b) => b.title)).toEqual(['First'])
-  })
-
-  it('refuses a blank title before asking for a folder', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    const folder = await newFolder('shared')
-    await create(app, '   ', folder)
-
-    expect(screen(app, 'boards').error).toMatchObject({
       kind: 'InvalidInput',
       error: { path: 'title' },
     })
-    expect(app.picks).toEqual([folder])
-    expect(await readdir(folder)).toEqual([])
+    const boards = (await a.store.listBoards().run()).getOrElse(() => [])
+    expect(boards).toEqual([])
   })
 
-  it('does nothing when the picker is cancelled', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    await send(app, { kind: 'CreateRequested', title: 'Plans' })
-    const model = screen(app, 'boards')
-    expect(model.busy).toBe(false)
-    expect(model.error).toBe(null)
-  })
-})
-
-describe('joining a board', () => {
-  it('refuses a folder that is not a board', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    await joinFolder(app, await newFolder('empty'))
-    expect(screen(app, 'boards').error).toMatchObject({
-      kind: 'Board',
-      error: { kind: 'NotABoard' },
+  it('opens a board with its lists and cards', async () => {
+    const store = fresh()
+    const board = (await store.createBoard({ title: 'Plans' }).run()).getOrElse(
+      () => {
+        throw new Error('no board')
+      }
+    )
+    const list = (
+      await store
+        .createList({ boardId: board.id, title: 'To do', position: 'V' })
+        .run()
+    ).getOrElse(() => {
+      throw new Error('no list')
     })
+    await store
+      .createCard({
+        boardId: board.id,
+        listId: list.id,
+        title: 'Book room',
+        position: 'V',
+      })
+      .run()
+
+    const a = await launch(app(store))
+    await send(a, { kind: 'OpenRequested', boardId: board.id })
+    expect(titles(a)).toEqual([{ title: 'To do', cards: ['Book room'] }])
   })
 
-  it('sees the board, appears as a member after the creator syncs, and joins only once', async () => {
-    const folder = await newFolder('shared')
-    const ann = await signedIn('a', 'ann@example.com', 'Ann')
-    await create(ann, 'Plans', folder)
-    await send(ann, { kind: 'ListAdded', title: 'To do' })
-    const list = view(ann).lists[0]?.id
-    if (list === undefined) throw new Error('no list')
-    await send(ann, { kind: 'CardAdded', list, title: 'Book room' })
-
-    const bob = await signedIn('b', 'bob@example.com', 'Bob')
-    await joinFolder(bob, folder)
-    expect(screen(bob, 'board').error).toBe(null)
-    expect(view(bob).title).toBe('Plans')
-    expect(titles(bob)).toEqual([{ title: 'To do', cards: ['Book room'] }])
-
-    await send(ann, { kind: 'SyncRequested' })
-    expect(view(ann).members.map((m) => m.name)).toEqual(['Ann', 'Bob'])
-
-    // Joining again, and opening from the list, don't record MemberJoined again.
-    await send(bob, { kind: 'BackRequested' })
-    await joinFolder(bob, folder)
-    await send(bob, { kind: 'BackRequested' })
-    const boardId = screen(bob, 'boards').boards[0]?.boardId
-    if (boardId === undefined) throw new Error('not listed')
-    await send(bob, { kind: 'OpenRequested', boardId })
-    expect(
-      await kindsWritten(folder, screen(bob, 'board').profile.device)
-    ).toEqual(['MemberJoined'])
-    expect(screen(bob, 'board').saved.folder).toBe(folder)
+  it('shows not-found when opening a board that is gone', async () => {
+    const a = await launch()
+    await send(a, { kind: 'OpenRequested', boardId: BoardId(404) })
+    expect(screen(a, 'boards').error).toEqual({
+      kind: 'Store',
+      error: { kind: 'not-found', entity: 'board', id: 404 },
+    })
   })
 })
 
 describe('on a board', () => {
-  it('adds lists and cards at the end and saves after each', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    await create(app, 'Plans', await newFolder('shared'))
-    await send(app, { kind: 'ListAdded', title: 'To do' })
-    await send(app, { kind: 'ListAdded', title: 'Done' })
-    const first = view(app).lists[0]?.id
-    if (first === undefined) throw new Error('no list')
-    await send(app, { kind: 'CardAdded', list: first, title: 'One' })
-    await send(app, { kind: 'CardAdded', list: first, title: 'Two' })
-    await send(app, { kind: 'CardAdded', list: first, title: 'Three' })
+  const onBoard = async (store?: BoardStore) => {
+    const a = await launch(app(store))
+    await send(a, { kind: 'CreateRequested', title: 'Plans' })
+    return a
+  }
 
-    expect(titles(app)).toEqual([
+  it('adds lists and cards at the end, as the store returns them', async () => {
+    const a = await onBoard()
+    await send(a, { kind: 'ListAdded', title: 'To do' })
+    await send(a, { kind: 'ListAdded', title: 'Done' })
+    const first = visibleLists(screen(a, 'board').data)[0]?.id
+    if (first === undefined) throw new Error('no list')
+    for (const title of ['One', 'Two', 'Three'])
+      await send(a, { kind: 'CardAdded', list: first, title })
+
+    expect(titles(a)).toEqual([
       { title: 'To do', cards: ['One', 'Two', 'Three'] },
       { title: 'Done', cards: [] },
     ])
-    const { saved } = screen(app, 'board')
-    const onDisk = (
-      await loadReplica(saved.replica.boardId)
-        .run({ local: app.env.local, newId: app.env.newId })
-        .run()
-    ).getOrElse(() => null)
-    expect(onDisk?.replica.own).toEqual(saved.replica.own)
-    expect(boardView(onDisk?.replica.board ?? saved.replica.board)).toEqual(
-      view(app)
+    const { data } = screen(a, 'board')
+    const stored = (await a.store.loadBoard(data.board.id).run()).getOrElse(
+      () => {
+        throw new Error('not stored')
+      }
     )
+    expect(stored).toEqual(data)
   })
 
-  it('ignores requests while an effect is running', () => {
-    const app = install('a')
-    const busy: Model = {
-      screen: 'profile',
-      busy: true,
-      error: null,
-    }
-    const [model, cmd] = app.program.update(
-      { kind: 'ProfileSubmitted', email: 'ann@example.com', name: 'Ann' },
+  it('shows a store error in the banner and keeps the board as it was', async () => {
+    const a = await onBoard(failing('createList', offline))
+    await send(a, { kind: 'ListAdded', title: 'To do' })
+    const model = screen(a, 'board')
+    expect(model.busy).toBe(false)
+    expect(model.error).toEqual({ kind: 'Store', error: offline })
+    expect(model.data.lists).toEqual([])
+
+    await send(a, { kind: 'ErrorDismissed' })
+    expect(screen(a, 'board').error).toBe(null)
+  })
+
+  it('shows a rejected store call as Io', async () => {
+    const a = await onBoard(failing('createList', new Error('boom')))
+    await send(a, { kind: 'ListAdded', title: 'To do' })
+    expect(screen(a, 'board').error).toEqual({ kind: 'Io', message: 'boom' })
+  })
+
+  it('ignores requests while an effect is running', async () => {
+    const a = await onBoard()
+    const busy: Model = { ...screen(a, 'board'), busy: true }
+    const [model, cmd] = a.program.update(
+      { kind: 'ListAdded', title: 'To do' },
       busy
     )
     expect(model).toBe(busy)
     expect(cmd).toEqual(Cmd.none)
-  })
-
-  it('shows FolderMoved when the board folder has gone', async () => {
-    const app = await signedIn('a', 'ann@example.com', 'Ann')
-    const folder = await newFolder('shared')
-    await create(app, 'Plans', folder)
-    await rename(folder, join(root, 'moved'))
-
-    await send(app, { kind: 'ListAdded', title: 'To do' })
-    expect(screen(app, 'board').error).toEqual({
-      kind: 'FolderMoved',
-      folder,
-      found: null,
-    })
-    expect(existsSync(folder)).toBe(false)
-  })
-
-  it('restores the board after a restart', async () => {
-    const before = await signedIn('a', 'ann@example.com', 'Ann')
-    await create(before, 'Plans', await newFolder('shared'))
-    await send(before, { kind: 'ListAdded', title: 'To do' })
-    const expected = view(before)
-
-    const after = await launch(install('a'))
-    const listed = screen(after, 'boards').boards
-    expect(listed.map((b) => b.title)).toEqual(['Plans'])
-    const boardId = listed[0]?.boardId
-    if (boardId === undefined) throw new Error('not listed')
-    await send(after, { kind: 'OpenRequested', boardId })
-    expect(screen(after, 'board').error).toBe(null)
-    expect(view(after)).toEqual(expected)
   })
 })

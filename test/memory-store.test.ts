@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest'
+import type { Member } from '../src/domain/board.js'
+import { MemberId } from '../src/domain/ids.js'
+import { memoryStore } from '../src/store/memory-store.js'
+import type { StoreResult } from '../src/store/board-store.port.js'
+import { boardStoreContract } from './board-store.contract.js'
+
+const ann: Member = {
+  userId: 7,
+  email: MemberId('ann@example.com'),
+  name: 'Ann',
+}
+
+const right = async <A>(io: StoreResult<A>): Promise<A> =>
+  (await io.run()).getOrElse((error) => {
+    throw new Error(JSON.stringify(error))
+  })
+
+/** A clock that ticks 1 s on each read. */
+const ticking = () => {
+  let t = Date.UTC(2026, 11, 8)
+  return () => (t += 1000)
+}
+
+boardStoreContract('MemoryStore (ticking clock)', () =>
+  memoryStore({ user: ann, now: ticking() })
+)
+boardStoreContract('MemoryStore (stopped clock)', () =>
+  memoryStore({ user: ann, now: () => 0 })
+)
+
+describe('MemoryStore', () => {
+  it('numbers boards, lists and cards separately, from 1', async () => {
+    const store = memoryStore({ user: ann, now: ticking() })
+    const a = await right(store.createBoard({ title: 'A' }))
+    const b = await right(store.createBoard({ title: 'B' }))
+    const list = await right(
+      store.createList({ boardId: a.id, title: 'L', position: 'V' })
+    )
+    const card = await right(
+      store.createCard({
+        boardId: a.id,
+        listId: list.id,
+        title: 'C',
+        position: 'V',
+      })
+    )
+    expect([a.id, b.id, list.id, card.id]).toEqual([1, 2, 1, 1])
+  })
+
+  it('stamps modified from the injected clock', async () => {
+    const store = memoryStore({ user: ann, now: () => Date.UTC(2027, 0, 2) })
+    const board = await right(store.createBoard({ title: 'A' }))
+    expect(board.modified).toBe('2027-01-02T00:00:00.000Z')
+  })
+
+  it('keeps modified moving forward when the clock goes back', async () => {
+    const times = [5000, 1000, 1000]
+    const store = memoryStore({ user: ann, now: () => times.shift() ?? 0 })
+    const board = await right(store.createBoard({ title: 'A' }))
+    const renamed = await right(store.updateBoard(board.id, { title: 'B' }))
+    const again = await right(store.updateBoard(board.id, { title: 'C' }))
+    expect([board.modified, renamed.modified, again.modified]).toEqual([
+      '1970-01-01T00:00:05.000Z',
+      '1970-01-01T00:00:05.001Z',
+      '1970-01-01T00:00:05.002Z',
+    ])
+  })
+
+  it('ignores fields a patch does not name, even if passed at runtime', async () => {
+    const store = memoryStore({ user: ann, now: ticking() })
+    const board = await right(store.createBoard({ title: 'A' }))
+    const sneaky = { title: 'B', id: 42 } as { title: string }
+    const updated = await right(store.updateBoard(board.id, sneaky))
+    expect(updated.id).toBe(board.id)
+  })
+
+  it('refuses a cursor that is not a timestamp', async () => {
+    const store = memoryStore({ user: ann })
+    const board = await right(store.createBoard({ title: 'A' }))
+    const result = await store.changesSince(board.id, 'yesterday').run()
+    expect(result.isLeft()).toBe(true)
+  })
+})

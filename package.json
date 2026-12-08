@@ -2,7 +2,7 @@
   "name": "cairn",
   "version": "0.0.0",
   "private": true,
-  "description": "Local-first task boards that sync through a shared folder. Sandbox spike: merge model and file sync.",
+  "description": "Task boards in the browser, hosted on an on-prem SharePoint site with SharePoint lists as the store. Sandbox spike.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -17,8 +17,10 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "dev": "vite",
+    "build": "vite build",
     "test": "vitest run",
-    "dev": "vitest",
+    "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.app.json",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
@@ -27,9 +29,6 @@
     "@b-jones-rfd/func-help": "0.7.0",
     "@b-jones-rfd/tea-set": "2.1.1",
     "@base-ui/react": "1.9.0",
-    "@tauri-apps/api": "2.13.0",
-    "@tauri-apps/plugin-dialog": "~2.9.0",
-    "@tauri-apps/plugin-fs": "~2.8.0",
     "class-variance-authority": "0.7.1",
     "cn": "0.5.2",
     "lucide-react": "1.87.0",
@@ -39,7 +38,6 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
-    "@tauri-apps/cli": "2.13.0",
     "@types/node": "^26.1.1",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

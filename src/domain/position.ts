@@ -7,8 +7,8 @@
  * Keys never end in `0` (the smallest digit): otherwise nothing could be
  * placed before `x0` without also being before `x`.
  *
- * Two devices inserting at the same spot can pick the same key; the fold
- * breaks such ties by item id.
+ * Two people inserting at the same spot can pick the same key; the helpers in
+ * `board.ts` break such ties by item id.
  *
  * @module
  */

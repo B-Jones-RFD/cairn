@@ -1,28 +1,37 @@
 # cairn
 
-Local-first task boards for Mac and Windows (Tauri), with no server. Each board lives in a shared folder
-(a shared OneDrive folder for now). Every device appends its own operations to its own log segments in
-that folder and reads everyone else's; the board is a deterministic fold over all operations.
+Task boards (Trello-style) in the browser. cairn is built to be hosted on an on-prem SharePoint
+Subscription Edition site, with SharePoint lists as the store: the built app is static files in the site's
+`SiteAssets/cairn/` folder, and it reads and writes the lists through SharePoint's REST API as the
+signed-in person. There is no other server.
 
-This folder is the first spike: the merge model and file sync, with no UI or Tauri yet.
+This is a spike. The app runs in a browser against an in-memory store with sample boards; the SharePoint
+adapter comes next.
 
 ## Layout
 
-- `src/domain` – ids, hybrid logical clock, fractional positions, operations and the board fold (pure)
-- `src/sync` – folder port, segment files, snapshots and the sync pass
-- `test` – property tests (fast-check) and a two-device simulation
+- `src/domain` – ids, fractional positions, board entities and the helpers that order them (pure)
+- `src/store` – the `BoardStore` port and `MemoryStore`, the in-memory adapter
+- `src/dev` – sample boards for `pnpm dev`
+- `src/app` – the tea-set program, its effects and the React views
+- `test` – unit, property and store contract tests
 
 ## Rules the design depends on
 
-- A file in the shared folder has exactly one writer: the device that created it.
-- The local database never lives in the shared folder.
-- Ops are ordered by (HLC, device id); fields merge last-write-wins; deletes are tombstones.
+- The app talks to storage only through the `BoardStore` port. Every adapter passes the same contract
+  tests.
+- The store assigns ids (SharePoint item IDs) and `modified` times; the app never invents them.
+- Updates send only the changed fields, so the last write wins per field.
+- Nothing is deleted: boards, lists and cards are archived.
+- New lists and cards appear once the store has saved them.
 
 ## Commands
 
 ```sh
 pnpm install
-pnpm format
+pnpm dev        # the app at http://localhost:5173, on MemoryStore with sample boards
+pnpm build      # dist/ with relative asset URLs
 pnpm test
 pnpm typecheck
+pnpm format
 ```

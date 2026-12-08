@@ -1,171 +1,151 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
-import { applyAll, boardView, emptyBoard } from '../src/domain/board.js'
-import type { Hlc } from '../src/domain/hlc.js'
-import { CardId, DeviceId, ListId, MemberId } from '../src/domain/ids.js'
-import type { Op, OpBody } from '../src/domain/ops.js'
+import {
+  cardsInList,
+  endOfList,
+  endOfLists,
+  visibleLists,
+  type Board,
+  type BoardData,
+  type Card,
+  type CardList,
+} from '../src/domain/board.js'
+import { CardId, ListId, MemberId } from '../src/domain/ids.js'
+import { board, cardLists, cards, listIds } from './arbitraries.js'
 
-const ann = MemberId('Ann@Example.com')
-const bo = MemberId('bo@example.com')
-const todo = ListId('todo')
-const doing = ListId('doing')
-const c1 = CardId('c1')
+const theBoard: Board = {
+  id: board,
+  title: 'Plans',
+  description: '',
+  members: [],
+  archived: false,
+  modified: '2026-01-01T00:00:00.000Z',
+}
 
-const at = (wall: number, device = 'dev-a', counter = 0): Hlc => ({
-  wall,
-  counter,
-  device: DeviceId(device),
+const data = (
+  lists: readonly CardList[],
+  cs: readonly Card[] = []
+): BoardData => ({ board: theBoard, lists, cards: cs })
+
+const list = (id: number, position: string, archived = false): CardList => ({
+  id: ListId(id),
+  boardId: board,
+  title: `L${id}`,
+  position,
+  archived,
+  modified: theBoard.modified,
 })
-const op = (body: OpBody, when: Hlc, by: MemberId = ann): Op => ({
-  ...body,
-  at: when,
-  by,
+
+const card = (
+  id: number,
+  listId: number,
+  position: string,
+  archived = false
+): Card => ({
+  id: CardId(id),
+  boardId: board,
+  listId: ListId(listId),
+  title: `C${id}`,
+  description: '',
+  position,
+  assignees: [],
+  due: null,
+  archived,
+  modified: theBoard.modified,
 })
 
-const setup: Op[] = [
-  op({ kind: 'BoardCreated', title: 'Team board' }, at(1)),
-  op({ kind: 'MemberJoined', member: ann, name: 'Ann' }, at(2)),
-  op({ kind: 'MemberJoined', member: bo, name: 'Bo' }, at(3, 'dev-b'), bo),
-  op({ kind: 'ListCreated', list: todo, title: 'To do', position: 'V' }, at(4)),
-  op(
-    { kind: 'ListCreated', list: doing, title: 'Doing', position: 'k' },
-    at(5)
-  ),
-  op(
-    {
-      kind: 'CardCreated',
-      card: c1,
-      list: todo,
-      position: 'V',
-      title: 'Write brief',
-    },
-    at(6)
-  ),
-]
+/** True when `items` are in position order, ties broken by id. */
+const ordered = (items: readonly { id: number; position: string }[]) =>
+  items.every((item, i) => {
+    const prev = items[i - 1]
+    return (
+      prev === undefined ||
+      prev.position < item.position ||
+      (prev.position === item.position && prev.id < item.id)
+    )
+  })
 
-const view = (extra: Op[] = []) =>
-  boardView(applyAll(emptyBoard, [...setup, ...extra]))
+const ids = (items: readonly { id: number }[]) =>
+  items.map((i) => i.id).sort((a, b) => a - b)
 
 describe('board', () => {
   it('normalizes member emails', () => {
-    expect(ann).toBe('ann@example.com')
+    expect(MemberId(' Ann@Example.com ')).toBe('ann@example.com')
   })
 
-  it('shows lists and cards in position order', () => {
-    const v = view()
-    expect(v.title).toBe('Team board')
-    expect(v.lists.map((l) => l.title)).toEqual(['To do', 'Doing'])
-    expect(v.lists[0]?.cards.map((c) => c.title)).toEqual(['Write brief'])
-  })
-
-  it('keeps the later of two concurrent edits to the same field', () => {
-    const v = view([
-      op(
-        { kind: 'CardRetitled', card: c1, title: 'From Bo' },
-        at(10, 'dev-b'),
-        bo
-      ),
-      op({ kind: 'CardRetitled', card: c1, title: 'From Ann' }, at(9, 'dev-a')),
+  it('sorts by code point, not locale: uppercase before lowercase', () => {
+    const lists = [list(1, 'a'), list(2, 'B'), list(3, 'Z'), list(4, '9')]
+    expect(visibleLists(data(lists)).map((l) => l.position)).toEqual([
+      '9',
+      'B',
+      'Z',
+      'a',
     ])
-    expect(v.lists[0]?.cards[0]?.title).toBe('From Bo')
   })
 
-  it('breaks exact clock ties by device id', () => {
-    const v = view([
-      op(
-        { kind: 'CardRetitled', card: c1, title: 'dev-b wins' },
-        at(10, 'dev-b'),
-        bo
-      ),
-      op(
-        { kind: 'CardRetitled', card: c1, title: 'dev-a loses' },
-        at(10, 'dev-a')
-      ),
-    ])
-    expect(v.lists[0]?.cards[0]?.title).toBe('dev-b wins')
-  })
-
-  it('keeps concurrent edits to different fields', () => {
-    const v = view([
-      op({ kind: 'CardRetitled', card: c1, title: 'Renamed' }, at(10, 'dev-a')),
-      op(
-        { kind: 'CardDueSet', card: c1, due: '2027-01-15' },
-        at(10, 'dev-b'),
-        bo
-      ),
-    ])
-    expect(v.lists[0]?.cards[0]).toMatchObject({
-      title: 'Renamed',
-      due: '2027-01-15',
-    })
-  })
-
-  it('allows several assignees, and the later of assign and unassign wins per member', () => {
-    const v = view([
-      op({ kind: 'CardAssigned', card: c1, member: ann }, at(10, 'dev-a')),
-      op({ kind: 'CardAssigned', card: c1, member: bo }, at(10, 'dev-b'), bo),
-      op(
-        { kind: 'CardUnassigned', card: c1, member: ann },
-        at(11, 'dev-b'),
-        bo
-      ),
-    ])
-    expect(v.lists[0]?.cards[0]?.assignees).toEqual([bo])
-  })
-
-  it('moves a card between lists', () => {
-    const v = view([
-      op({ kind: 'CardMoved', card: c1, list: doing, position: 'V' }, at(10)),
-    ])
-    expect(v.lists[0]?.cards).toEqual([])
-    expect(v.lists[1]?.cards.map((c) => c.id)).toEqual([c1])
-  })
-
-  it('hides archived cards and archived lists with their cards', () => {
+  it('breaks position ties by id', () => {
     expect(
-      view([op({ kind: 'CardArchived', card: c1, archived: true }, at(10))])
-        .lists[0]?.cards
-    ).toEqual([])
-    const v = view([
-      op({ kind: 'ListArchived', list: todo, archived: true }, at(10)),
-    ])
-    expect(v.lists.map((l) => l.id)).toEqual([doing])
+      visibleLists(data([list(3, 'V'), list(1, 'V'), list(2, 'V')])).map(
+        (l) => l.id
+      )
+    ).toEqual([1, 2, 3])
   })
 
-  it('shows an edit made before its card arrived once the card arrives', () => {
-    const early = op(
-      { kind: 'CardRetitled', card: CardId('c2'), title: 'Edited' },
-      at(20, 'dev-b'),
-      bo
+  it('hides archived lists and cards, and cards in other lists', () => {
+    const d = data(
+      [list(1, 'V'), list(2, 'k', true)],
+      [card(1, 1, 'V'), card(2, 1, 'k', true), card(3, 2, 'V')]
     )
-    expect(view([early]).lists[0]?.cards.map((c) => c.title)).toEqual([
-      'Write brief',
-    ])
-    const created = op(
-      {
-        kind: 'CardCreated',
-        card: CardId('c2'),
-        list: todo,
-        position: 'k',
-        title: 'Draft',
-      },
-      at(15, 'dev-b'),
-      bo
-    )
-    expect(view([early, created]).lists[0]?.cards.map((c) => c.title)).toEqual([
-      'Write brief',
-      'Edited',
-    ])
+    expect(visibleLists(d).map((l) => l.id)).toEqual([1])
+    expect(cardsInList(d, ListId(1)).map((c) => c.id)).toEqual([1])
   })
 
-  it('keeps former members so their assignments still have a name', () => {
-    const v = view([
-      op({ kind: 'CardAssigned', card: c1, member: bo }, at(10)),
-      op({ kind: 'MemberLeft', member: bo }, at(11, 'dev-b'), bo),
-    ])
-    expect(v.members).toEqual([
-      { id: ann, name: 'Ann', active: true },
-      { id: bo, name: 'Bo', active: false },
-    ])
-    expect(v.lists[0]?.cards[0]?.assignees).toEqual([bo])
+  it('does not reorder the data it was given', () => {
+    const lists = [list(1, 'k'), list(2, 'V')]
+    visibleLists(data(lists))
+    expect(lists.map((l) => l.id)).toEqual([1, 2])
+  })
+
+  it('visibleLists: exactly the unarchived lists, in order', () => {
+    fc.assert(
+      fc.property(cardLists, (lists) => {
+        const shown = visibleLists(data(lists))
+        expect(ordered(shown)).toBe(true)
+        expect(ids(shown)).toEqual(ids(lists.filter((l) => !l.archived)))
+      })
+    )
+  })
+
+  it('cardsInList: exactly the list’s unarchived cards, in order', () => {
+    fc.assert(
+      fc.property(cards, fc.constantFrom(...listIds), (cs, listId) => {
+        const shown = cardsInList(data([], cs), listId)
+        expect(ordered(shown)).toBe(true)
+        expect(ids(shown)).toEqual(
+          ids(cs.filter((c) => c.listId === listId && !c.archived))
+        )
+      })
+    )
+  })
+
+  it('endOfLists and endOfList place after every item, archived ones included', () => {
+    fc.assert(
+      fc.property(
+        cardLists,
+        cards,
+        fc.constantFrom(...listIds),
+        (lists, cs, listId) => {
+          const d = data(lists, cs)
+          const afterLists = endOfLists(d).getOrElse(() => '')
+          expect(lists.every((l) => l.position < afterLists)).toBe(true)
+          const afterCards = endOfList(d, listId).getOrElse(() => '')
+          expect(
+            cs
+              .filter((c) => c.listId === listId)
+              .every((c) => c.position < afterCards)
+          ).toBe(true)
+        }
+      )
+    )
   })
 })

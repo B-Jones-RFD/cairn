@@ -11,5 +11,5 @@
     "types": ["node"]
   },
   "include": ["src", "test", "vite.config.ts"],
-  "exclude": ["node_modules", "src/app", "src/tauri"]
+  "exclude": ["node_modules", "src/app"]
 }

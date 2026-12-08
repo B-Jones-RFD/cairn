@@ -1,0 +1,322 @@
+/**
+ * The contract every {@link BoardStore} adapter must pass. Each adapter's test
+ * file calls {@link boardStoreContract} with a factory for a fresh, empty
+ * store; `memory-store.test.ts` runs it against `MemoryStore`.
+ *
+ * The suite only uses the port, so it can't control the store's clock: it
+ * relies on the store giving each write a `modified` later than the last.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Board, CardList } from '../src/domain/board.js'
+import { BoardId, CardId, ListId } from '../src/domain/ids.js'
+import type {
+  BoardStore,
+  StoreError,
+  StoreResult,
+} from '../src/store/board-store.port.js'
+
+/** An id no store will have handed out in a test. */
+const MISSING = 999_999
+
+const later = (a: string, b: string): boolean => Date.parse(a) > Date.parse(b)
+
+/** Run a call and return its `Right`, failing the test on a `Left`. */
+const right = async <A>(io: StoreResult<A>): Promise<A> =>
+  (await io.run()).fold(
+    (error) => {
+      throw new Error(`expected Right, got ${JSON.stringify(error)}`)
+    },
+    (value) => value
+  )
+
+/** Run a call and return its `Left`, failing the test on a `Right`. */
+const left = async <A>(io: StoreResult<A>): Promise<StoreError> =>
+  (await io.run()).fold(
+    (error) => error,
+    (value) => {
+      throw new Error(`expected Left, got ${JSON.stringify(value)}`)
+    }
+  )
+
+/** Register the contract tests for the adapter `name`. */
+export const boardStoreContract = (
+  name: string,
+  makeStore: () => BoardStore | Promise<BoardStore>
+): void => {
+  describe(`BoardStore contract: ${name}`, () => {
+    let store: BoardStore
+    beforeEach(async () => {
+      store = await makeStore()
+    })
+
+    /** A board with one list, ready for cards. */
+    const boardWithList = async () => {
+      const board = await right(store.createBoard({ title: 'Plans' }))
+      const list = await right(
+        store.createList({ boardId: board.id, title: 'To do', position: 'V' })
+      )
+      return { board, list }
+    }
+
+    const newestOf = (board: Board, lists: readonly CardList[]) =>
+      [board.modified, ...lists.map((l) => l.modified)].reduce((a, b) =>
+        later(b, a) ? b : a
+      )
+
+    it('makes the creating user the first member', async () => {
+      const user = await right(store.currentUser())
+      const board = await right(
+        store.createBoard({ title: 'Plans', description: 'Q2' })
+      )
+      expect(board.members[0]).toEqual(user)
+      expect(board).toMatchObject({
+        title: 'Plans',
+        description: 'Q2',
+        archived: false,
+      })
+    })
+
+    it('returns created entities from listBoards and loadBoard, with server ids and modified', async () => {
+      const { board, list } = await boardWithList()
+      const card = await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Book room',
+          position: 'V',
+        })
+      )
+      for (const entity of [board, list, card]) {
+        expect(Number.isSafeInteger(entity.id) && entity.id > 0).toBe(true)
+        expect(Number.isNaN(Date.parse(entity.modified))).toBe(false)
+      }
+      expect(card).toMatchObject({
+        boardId: board.id,
+        listId: list.id,
+        title: 'Book room',
+        position: 'V',
+        description: '',
+        assignees: [],
+        due: null,
+        archived: false,
+      })
+
+      expect(await right(store.listBoards())).toContainEqual(board)
+      const loaded = await right(store.loadBoard(board.id))
+      expect(loaded.board).toEqual(board)
+      expect(loaded.lists).toEqual([list])
+      expect(loaded.cards).toEqual([card])
+    })
+
+    it('gives each new entity its own id', async () => {
+      const { board } = await boardWithList()
+      const second = await right(
+        store.createList({ boardId: board.id, title: 'Done', position: 'k' })
+      )
+      const lists = (await right(store.loadBoard(board.id))).lists
+      expect(new Set(lists.map((l) => l.id)).size).toBe(2)
+      expect(lists.map((l) => l.id)).toContain(second.id)
+    })
+
+    it('keeps boards apart', async () => {
+      const a = await boardWithList()
+      const b = await right(store.createBoard({ title: 'Other' }))
+      const loaded = await right(store.loadBoard(b.id))
+      expect(loaded).toEqual({ board: b, lists: [], cards: [] })
+      expect((await right(store.loadBoard(a.board.id))).lists).toEqual([a.list])
+    })
+
+    it('changes only the fields a patch names', async () => {
+      const { board, list } = await boardWithList()
+      const card = await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Draft',
+          position: 'V',
+        })
+      )
+      const other = await right(
+        store.createList({ boardId: board.id, title: 'Done', position: 'k' })
+      )
+
+      const b = await right(store.updateBoard(board.id, { description: 'New' }))
+      expect(b).toEqual({ ...board, description: 'New', modified: b.modified })
+
+      const l = await right(store.updateList(list.id, { title: 'Doing' }))
+      expect(l).toEqual({ ...list, title: 'Doing', modified: l.modified })
+
+      const c = await right(
+        store.updateCard(card.id, { listId: other.id, due: '2027-01-15' })
+      )
+      expect(c).toEqual({
+        ...card,
+        listId: other.id,
+        due: '2027-01-15',
+        modified: c.modified,
+      })
+
+      const archived = await right(
+        store.updateCard(card.id, { archived: true })
+      )
+      expect(archived).toEqual({
+        ...c,
+        archived: true,
+        modified: archived.modified,
+      })
+
+      const loaded = await right(store.loadBoard(board.id))
+      expect(loaded.board).toEqual(b)
+      expect(loaded.lists).toContainEqual(l)
+      expect(loaded.cards).toEqual([archived])
+    })
+
+    it('moves modified forward on every update, never back', async () => {
+      const { board, list } = await boardWithList()
+      expect(later(board.modified, list.modified)).toBe(false)
+      let previous = list
+      for (const title of ['One', 'Two', 'Three']) {
+        const next = await right(store.updateList(list.id, { title }))
+        expect(later(next.modified, previous.modified)).toBe(true)
+        previous = next
+      }
+      const b = await right(store.updateBoard(board.id, { title: 'Renamed' }))
+      expect(later(b.modified, board.modified)).toBe(true)
+    })
+
+    it('changesSince returns exactly what changed after the cursor, then nothing', async () => {
+      const { board, list } = await boardWithList()
+      const card = await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Draft',
+          position: 'V',
+        })
+      )
+      const elsewhere = await boardWithList()
+      const cursor = newestOf(board, [list])
+
+      const edited = await right(store.updateCard(card.id, { title: 'Final' }))
+      await right(store.updateList(elsewhere.list.id, { title: 'Not here' }))
+
+      const changes = await right(store.changesSince(board.id, cursor))
+      expect(changes.board).toBe(null)
+      expect(changes.lists).toEqual([])
+      expect(changes.cards).toEqual([edited])
+      expect(changes.cursor).toBe(edited.modified)
+
+      const again = await right(store.changesSince(board.id, changes.cursor))
+      expect(again).toEqual({
+        board: null,
+        lists: [],
+        cards: [],
+        cursor: changes.cursor,
+      })
+
+      const renamed = await right(
+        store.updateBoard(board.id, { title: 'Renamed' })
+      )
+      const archived = await right(
+        store.updateList(list.id, { archived: true })
+      )
+      const more = await right(store.changesSince(board.id, again.cursor))
+      expect(more.board).toEqual(renamed)
+      expect(more.lists).toEqual([archived])
+      expect(more.cards).toEqual([])
+      expect(more.cursor).toBe(archived.modified)
+    })
+
+    it('gives not-found for unknown ids', async () => {
+      const { board, list } = await boardWithList()
+      const boardMissing = {
+        kind: 'not-found',
+        entity: 'board',
+        id: MISSING,
+      }
+      expect(await left(store.loadBoard(BoardId(MISSING)))).toEqual(
+        boardMissing
+      )
+      expect(
+        await left(store.updateBoard(BoardId(MISSING), { title: 'x' }))
+      ).toEqual(boardMissing)
+      expect(
+        await left(store.changesSince(BoardId(MISSING), board.modified))
+      ).toEqual(boardMissing)
+      expect(
+        await left(
+          store.createList({
+            boardId: BoardId(MISSING),
+            title: 'x',
+            position: 'V',
+          })
+        )
+      ).toEqual(boardMissing)
+
+      const listMissing = { kind: 'not-found', entity: 'list', id: MISSING }
+      expect(
+        await left(store.updateList(ListId(MISSING), { title: 'x' }))
+      ).toEqual(listMissing)
+      expect(
+        await left(
+          store.createCard({
+            boardId: board.id,
+            listId: ListId(MISSING),
+            title: 'x',
+            position: 'V',
+          })
+        )
+      ).toEqual(listMissing)
+
+      expect(
+        await left(store.updateCard(CardId(MISSING), { title: 'x' }))
+      ).toEqual({ kind: 'not-found', entity: 'card', id: MISSING })
+      expect((await right(store.loadBoard(board.id))).lists).toEqual([list])
+    })
+
+    it('refuses a list or card on a different board than the one named', async () => {
+      const a = await boardWithList()
+      const b = await boardWithList()
+      expect(
+        await left(
+          store.createCard({
+            boardId: a.board.id,
+            listId: b.list.id,
+            title: 'x',
+            position: 'V',
+          })
+        )
+      ).toMatchObject({ kind: 'invalid' })
+
+      const card = await right(
+        store.createCard({
+          boardId: a.board.id,
+          listId: a.list.id,
+          title: 'Stay',
+          position: 'V',
+        })
+      )
+      expect(
+        await left(store.updateCard(card.id, { listId: b.list.id }))
+      ).toMatchObject({ kind: 'invalid' })
+      expect((await right(store.loadBoard(a.board.id))).cards).toEqual([card])
+      expect((await right(store.loadBoard(b.board.id))).cards).toEqual([])
+    })
+
+    it('refuses a blank title and a bad position key', async () => {
+      expect(await left(store.createBoard({ title: '  ' }))).toMatchObject({
+        kind: 'invalid',
+      })
+      const { board, list } = await boardWithList()
+      expect(
+        await left(
+          store.createList({ boardId: board.id, title: 'x', position: 'a0' })
+        )
+      ).toMatchObject({ kind: 'invalid' })
+      expect(
+        await left(store.updateList(list.id, { title: '' }))
+      ).toMatchObject({ kind: 'invalid' })
+    })
+  })
+}

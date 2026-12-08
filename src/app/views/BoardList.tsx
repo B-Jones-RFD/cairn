@@ -10,51 +10,53 @@ import {
 } from '@/app/components/ui/card'
 import type { Msg } from '@/app/program'
 import { TextForm } from '@/app/views/TextForm'
-import type { Profile } from '@/local/profile'
-import type { SavedBoard } from '@/local/replica-store'
+import type { Board, Member } from '@/domain/board'
 
-/** The saved boards, and creating or joining one. */
+/** The unarchived boards, and creating one. */
 export function BoardList({
-  profile,
+  user,
   boards,
   busy,
   dispatch,
 }: {
-  profile: Profile
-  boards: readonly SavedBoard[]
+  user: Member
+  boards: readonly Board[]
   busy: boolean
   dispatch: Dispatch<Msg>
 }) {
+  const shown = boards.filter((b) => !b.archived)
   return (
     <div className='mx-auto flex w-full max-w-2xl flex-col gap-6'>
       <header className='flex items-baseline justify-between'>
         <h1 className='text-2xl font-semibold'>Boards</h1>
         <p className='text-sm text-muted-foreground'>
-          {profile.name} · {profile.member}
+          {user.name} · {user.email}
         </p>
       </header>
 
-      {boards.length === 0 ? (
+      {shown.length === 0 ? (
         <p className='text-muted-foreground'>
-          {busy ? 'Loading…' : 'No boards yet. Create one or join one below.'}
+          {busy ? 'Loading…' : 'No boards yet. Create one below.'}
         </p>
       ) : (
         <ul className='flex flex-col gap-2'>
-          {boards.map((board) => (
+          {shown.map((board) => (
             <li
-              key={board.boardId}
+              key={board.id}
               className='flex items-center justify-between gap-4 rounded-lg border p-3'
             >
               <div className='min-w-0'>
-                <p className='font-medium'>{board.title ?? 'Untitled'}</p>
-                <p className='truncate text-xs text-muted-foreground'>
-                  {board.folder}
-                </p>
+                <p className='font-medium'>{board.title}</p>
+                {board.description === '' ? null : (
+                  <p className='truncate text-xs text-muted-foreground'>
+                    {board.description}
+                  </p>
+                )}
               </div>
               <Button
                 disabled={busy}
                 onClick={() =>
-                  dispatch({ kind: 'OpenRequested', boardId: board.boardId })
+                  dispatch({ kind: 'OpenRequested', boardId: board.id })
                 }
               >
                 Open
@@ -64,42 +66,20 @@ export function BoardList({
         </ul>
       )}
 
-      <div className='grid gap-4 sm:grid-cols-2'>
-        <Card>
-          <CardHeader>
-            <CardTitle>Create a board</CardTitle>
-            <CardDescription>
-              Pick an empty folder that everyone on the board can reach, such as
-              a shared OneDrive folder.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <TextForm
-              placeholder='Board title'
-              label='Choose folder…'
-              disabled={busy}
-              onSubmit={(title) => dispatch({ kind: 'CreateRequested', title })}
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>Join a board</CardTitle>
-            <CardDescription>
-              Pick the shared folder someone else created the board in.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button
-              variant='secondary'
-              disabled={busy}
-              onClick={() => dispatch({ kind: 'JoinRequested' })}
-            >
-              Choose folder…
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <Card>
+        <CardHeader>
+          <CardTitle>Create a board</CardTitle>
+          <CardDescription>You’ll be its first member.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <TextForm
+            placeholder='Board title'
+            label='Create'
+            disabled={busy}
+            onSubmit={(title) => dispatch({ kind: 'CreateRequested', title })}
+          />
+        </CardContent>
+      </Card>
     </div>
   )
 }

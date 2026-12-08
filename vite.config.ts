@@ -3,17 +3,13 @@ import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
-// The Tauri dev server: a fixed port that `src-tauri/tauri.conf.json` points at.
+// `base: './'` makes the built asset URLs relative, so `dist/` works from any
+// folder, such as a SharePoint site's `SiteAssets/cairn/`.
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
-  },
-  clearScreen: false,
-  server: {
-    port: 5173,
-    strictPort: true,
-    watch: { ignored: ['**/src-tauri/**'] },
   },
   test: {
     include: ['test/**/*.test.ts'],
