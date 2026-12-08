@@ -22,12 +22,28 @@ const ticking = () => {
   return () => (t += 1000)
 }
 
-boardStoreContract('MemoryStore (ticking clock)', () =>
-  memoryStore({ user: ann, now: ticking() })
-)
-boardStoreContract('MemoryStore (stopped clock)', () =>
-  memoryStore({ user: ann, now: () => 0 })
-)
+/** A clock that moves only when the contract ticks it. */
+const manual = () => {
+  let t = Date.UTC(2026, 11, 8)
+  return { now: () => t, tick: (ms: number) => void (t += ms) }
+}
+
+boardStoreContract('MemoryStore (ticking clock)', () => {
+  const auto = ticking()
+  let offset = 0
+  return {
+    store: memoryStore({ user: ann, now: () => auto() + offset }),
+    tick: (ms) => void (offset += ms),
+  }
+})
+boardStoreContract('MemoryStore (stopped clock)', () => ({
+  store: memoryStore({ user: ann, now: () => 0 }),
+  tick: () => undefined,
+}))
+boardStoreContract('MemoryStore (manual clock)', () => {
+  const clock = manual()
+  return { store: memoryStore({ user: ann, now: clock.now }), tick: clock.tick }
+})
 
 describe('MemoryStore', () => {
   it('numbers boards, lists and cards separately, from 1', async () => {

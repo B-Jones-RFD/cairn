@@ -4,8 +4,8 @@
  * credentials, so there is no auth to manage beyond the request digest that
  * writes need.
  *
- * Shared code: the setup page uses it now, and `SharePointStore` will use it
- * next. It knows nothing of cairn's lists.
+ * Shared code: the setup page and `SharePointStore` both use it. It knows
+ * nothing of cairn's lists.
  *
  * Every call is an `AsyncIO` of an `Either`: a failed request, an unreachable
  * server or an unreadable body is an {@link SpError} in a `Left`, never a

@@ -4,10 +4,10 @@ Task boards (Trello-style) in the browser, hosted on an on-prem SharePoint Subsc
 SharePoint lists as the store. There is no server of our own: the built app is static files served from
 the site, and it reads and writes the lists through SharePoint's REST API as the signed-in person.
 
-Status: spike. The domain model, the `BoardStore` port and its in-memory adapter are tested; the app
-(board list, create a board, lists and cards) runs in a browser on `MemoryStore`. The list schema, a
-same-origin SharePoint REST client and a separate setup page (check, create, delete the lists) exist; the
-SharePoint adapter comes next.
+Status: spike. The domain model, the `BoardStore` port and both adapters are tested. The app (board
+list, create a board, lists and cards) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in
+a production build. A separate setup page checks, creates and deletes the lists. Polling (`changesSince`)
+is implemented but the app doesn't call it yet.
 
 ## How work arrives
 
@@ -26,11 +26,16 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 ## Invariants (don't break these)
 
 - **One port, two adapters.** The app only sees `BoardStore` (`src/store/board-store.port.ts`).
-  `MemoryStore` is a real adapter, not a test double: it backs `pnpm dev` (a localhost dev server can't
-  reach on-prem `/_api` with integrated auth) and the contract suite. Every adapter must pass
-  `test/board-store.contract.ts`.
+  `SharePointStore` (`src/store/sharepoint-store.ts`) backs production. `MemoryStore` is a real adapter,
+  not a test double: it backs `pnpm dev` (a localhost dev server can't reach on-prem `/_api` with
+  integrated auth) and the contract suite. Every adapter must pass `test/board-store.contract.ts`;
+  `SharePointStore` runs it over the fake site in `test/sharepoint/fake-site.ts`.
 - **The store assigns ids and times.** Ids are SharePoint item IDs (integers, increasing per list) and
   `modified` is the server's timestamp. The app never invents either.
+- **Timestamps are whole seconds.** SharePoint's `Modified` can repeat, so the contract only requires
+  that `modified` never goes back. `changesSince` may return repeats (SharePointStore looks 5 s behind
+  the cursor) but never an older version; apply changes with "replace when `modified` is newer or
+  equal".
 - **Updates are field patches.** `update*` sends only the changed fields (SharePoint `MERGE` with
   `If-Match: *`): the last write wins per field.
 - **Archive, don't delete.** The port has no delete; archiving is `{ archived: true }`.
@@ -42,13 +47,17 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 
 - `src/domain` – pure: ids, fractional position keys, the board entities and their view helpers, JSON
   decoders. No I/O.
-- `src/store` – the `BoardStore` port and `MemoryStore`.
+- `src/store` – the `BoardStore` port, the write checks both adapters share (`checks.ts`),
+  `MemoryStore` and `SharePointStore`.
 - `src/sharepoint` – `schema.ts` (the three lists and their fields, in one place), `client.ts` (the
-  same-origin REST client, shared by the setup page and the coming `SharePointStore`) and `setup.ts`
-  (check, create, recycle; imported only by the setup page, never by the app).
+  same-origin REST client, shared by the setup page and `SharePointStore`) and `setup.ts` (check,
+  create, recycle; imported only by the setup page, never by the app).
 - `src/dev` – sample data for `pnpm dev`.
 - `src/app` – the tea-set program (`program.ts`), its effects over an injected `AppEnv` (the store),
-  React views and the entry `main.tsx`. Shared UI components live in `src/app/components/ui`.
+  React views and the entry `main.tsx`. `main.tsx` picks the store: `MemoryStore` and the seed when
+  `import.meta.env.DEV` (imported dynamically, so a production build carries neither), otherwise
+  `discoverWeb` → `createClient` → `openSharePointStore`, with a not-set-up screen linking to
+  `../cairn-setup/index.aspx` when the lists are missing. Shared UI components live in `src/app/components/ui`.
 - `src/setup` – the setup page: its tea-set program over an injected `SetupEnv`, effects, views and
   `main.tsx`. Its HTML entry is `setup/index.html`; it builds with `vite.setup.config.ts`.
 - `src/app` and `src/setup` are type-checked by `tsconfig.app.json` (Bundler resolution, DOM, `@/*`
@@ -65,7 +74,9 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
   `index.html` renamed to `index.aspx` and uploaded last, then deletes stale files. It reads `.env`
   (see `.env.example`).
 - SharePoint field internal names start with `Cairn`; display names stay plain. Change the lists only
-  in `src/sharepoint/schema.ts`.
+  in `src/sharepoint/schema.ts`. Code that reads or writes items names fields through `FIELDS`,
+  `LISTS` and `restName` from there, never as hand-written strings (`Id`, `Title` and `Modified` are
+  SharePoint's built-ins).
 
 ## Conventions
 

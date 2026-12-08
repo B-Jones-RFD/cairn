@@ -1,0 +1,359 @@
+import type { Either } from '@b-jones-rfd/func-help'
+import { describe, expect, it } from 'vitest'
+import type { Member } from '../src/domain/board.js'
+import { BoardId, CardId, MemberId } from '../src/domain/ids.js'
+import type { SpClient } from '../src/sharepoint/client.js'
+import { SCHEMA } from '../src/sharepoint/schema.js'
+import type {
+  BoardStore,
+  StoreError,
+  StoreResult,
+} from '../src/store/board-store.port.js'
+import {
+  openSharePointStore,
+  type OpenError,
+} from '../src/store/sharepoint-store.js'
+import { boardStoreContract } from './board-store.contract.js'
+import { ANN, fakeSite, type FakeSite } from './sharepoint/fake-site.js'
+
+const START = Date.UTC(2026, 11, 8, 12, 0, 0, 300)
+
+/** A fake site with cairn's three lists, on clock `now`. */
+const cairnSite = (now: () => number = () => START): FakeSite => {
+  const site = fakeSite({ now })
+  for (const list of SCHEMA) site.addList(list.title)
+  return site
+}
+
+const opened = async (client: SpClient): Promise<BoardStore> =>
+  (await openSharePointStore(client).run()).fold(
+    (error) => {
+      throw new Error(`expected a store, got ${JSON.stringify(error)}`)
+    },
+    (store) => store
+  )
+
+const right = async <A>(io: StoreResult<A>): Promise<A> =>
+  (await io.run()).fold(
+    (error) => {
+      throw new Error(`expected Right, got ${JSON.stringify(error)}`)
+    },
+    (value) => value
+  )
+
+const leftOf = <L, A>(result: Either<L, A>): L =>
+  result.fold(
+    (error) => error,
+    (value) => {
+      throw new Error(`expected Left, got ${JSON.stringify(value)}`)
+    }
+  )
+
+const left = async <A>(io: StoreResult<A>): Promise<StoreError> =>
+  leftOf(await io.run())
+
+/** The fake's item `id` in list `title`, to change behind the store's back. */
+const item = (site: FakeSite, title: string, id: number) => {
+  const found = site.lists
+    .find((l) => l.Title === title)
+    ?.items.find((i) => i.Id === id)
+  if (found === undefined) throw new Error(`no item ${id} in ${title}`)
+  return found
+}
+
+/** The client of `site`, recording the path of every GET. */
+const spied = (site: FakeSite) => {
+  const gets: string[] = []
+  const client: SpClient = {
+    ...site.client,
+    get: (path) => {
+      gets.push(decodeURIComponent(path))
+      return site.client.get(path)
+    },
+  }
+  return { client, gets }
+}
+
+/** A board with one list and one card. */
+const boardWithCard = async (store: BoardStore) => {
+  const board = await right(store.createBoard({ title: 'Plans' }))
+  const list = await right(
+    store.createList({ boardId: board.id, title: 'To do', position: 'V' })
+  )
+  const card = await right(
+    store.createCard({
+      boardId: board.id,
+      listId: list.id,
+      title: 'Draft',
+      position: 'V',
+    })
+  )
+  return { board, list, card }
+}
+
+boardStoreContract('SharePointStore (stopped clock)', async () => {
+  let t = START
+  const site = cairnSite(() => t)
+  return { store: await opened(site.client), tick: (ms) => void (t += ms) }
+})
+
+boardStoreContract('SharePointStore (ticking clock)', async () => {
+  let t = START
+  const site = cairnSite(() => (t += 700))
+  return { store: await opened(site.client), tick: (ms) => void (t += ms) }
+})
+
+describe('openSharePointStore', () => {
+  it('reports exactly the missing lists', async () => {
+    const site = fakeSite()
+    site.addList('CairnBoards')
+    const result = await openSharePointStore(site.client).run()
+    expect(leftOf(result)).toEqual({
+      kind: 'not-set-up',
+      missing: ['CairnLists', 'CairnCards'],
+    })
+  })
+
+  it('succeeds when all three lists exist', async () => {
+    const result = await openSharePointStore(cairnSite().client).run()
+    expect(result.isRight()).toBe(true)
+  })
+
+  it('is unavailable when SharePoint cannot be reached', async () => {
+    const site = cairnSite()
+    site.failOn = {
+      fragment: '_api/web/lists',
+      error: { kind: 'network', message: 'offline' },
+    }
+    const error: OpenError = leftOf(
+      await openSharePointStore(site.client).run()
+    )
+    expect(error.kind).toBe('unavailable')
+  })
+})
+
+describe('SharePointStore', () => {
+  it('reads the current user with a lowercased email', async () => {
+    const store = await opened(cairnSite().client)
+    expect(await right(store.currentUser())).toEqual({
+      userId: ANN.Id,
+      email: 'ann.lee@example.com',
+      name: 'Ann Lee',
+    })
+  })
+
+  it('gives a member with an empty EMail the account name as email', async () => {
+    const site = cairnSite()
+    site.users.push({
+      Id: 12,
+      Title: 'Bo Park',
+      Email: '',
+      LoginName: 'i:0#.w|CORP\\bo',
+    })
+    const store = await opened(site.client)
+    const board = await right(store.createBoard({ title: 'Plans' }))
+    const bo: Member = { userId: 12, email: MemberId('x@y.z'), name: 'Bo' }
+    const updated = await right(
+      store.updateBoard(board.id, { members: [...board.members, bo] })
+    )
+    expect(updated.members[1]).toEqual({
+      userId: 12,
+      email: 'corp\\bo',
+      name: 'Bo Park',
+    })
+
+    site.currentUserId = 12
+    const fresh = await opened(site.client)
+    expect((await right(fresh.currentUser())).email).toBe('corp\\bo')
+  })
+
+  it("reads a null description as '' and a null or empty due as null", async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board, card } = await boardWithCard(store)
+    item(site, 'CairnBoards', board.id)['CairnDescription'] = null
+    Object.assign(item(site, 'CairnCards', card.id), {
+      CairnDescription: null,
+      CairnDue: null,
+    })
+    let loaded = await right(store.loadBoard(board.id))
+    expect(loaded.board.description).toBe('')
+    expect(loaded.cards[0]).toMatchObject({ description: '', due: null })
+
+    item(site, 'CairnCards', card.id)['CairnDue'] = ''
+    loaded = await right(store.loadBoard(board.id))
+    expect(loaded.cards[0]?.due).toBe(null)
+  })
+
+  it('sends only the fields a patch names, with person and lookup fields as ids', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board, card } = await boardWithCard(store)
+    const other = await right(
+      store.createList({ boardId: board.id, title: 'Done', position: 'k' })
+    )
+    const user = await right(store.currentUser())
+    const lastWrite = () => site.writes[site.writes.length - 1]
+
+    await right(
+      store.updateCard(card.id, { listId: other.id, assignees: [user] })
+    )
+    expect(lastWrite()).toEqual({
+      path: `_api/web/lists/getbytitle('CairnCards')/items(${card.id})`,
+      body: { CairnListId: other.id, CairnAssigneesId: [ANN.Id] },
+      verbose: false,
+      method: 'MERGE',
+    })
+
+    const due = await right(store.updateCard(card.id, { due: '2027-01-15' }))
+    expect(due.due).toBe('2027-01-15')
+    await right(store.updateCard(card.id, { due: null }))
+    expect(lastWrite()?.body).toEqual({ CairnDue: null })
+
+    await right(store.updateBoard(board.id, { members: [user] }))
+    expect(lastWrite()?.body).toEqual({ CairnMembersId: [ANN.Id] })
+
+    const moved = await right(store.loadBoard(board.id))
+    expect(moved.cards[0]).toMatchObject({
+      listId: other.id,
+      assignees: [user],
+      due: null,
+    })
+  })
+
+  it('creates a board with the current user as its member', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    await right(store.createBoard({ title: 'Plans' }))
+    expect(site.writes[0]).toMatchObject({
+      path: "_api/web/lists/getbytitle('CairnBoards')/items",
+      body: {
+        Title: 'Plans',
+        CairnDescription: '',
+        CairnMembersId: [ANN.Id],
+        CairnArchived: false,
+      },
+      method: undefined,
+    })
+  })
+
+  it('returns two writes in the same second from a cursor taken between them', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board, card } = await boardWithCard(store)
+    const second = await right(
+      store.createCard({
+        boardId: board.id,
+        listId: card.listId,
+        title: 'Other',
+        position: 'k',
+      })
+    )
+    const first = await right(store.updateCard(card.id, { title: 'A' }))
+    const next = await right(store.updateCard(second.id, { title: 'B' }))
+    expect(next.modified).toBe(first.modified)
+
+    const changes = await right(store.changesSince(board.id, first.modified))
+    expect(changes.cards).toContainEqual(first)
+    expect(changes.cards).toContainEqual(next)
+  })
+
+  it('asks for changes 5 seconds behind the cursor, on the board', async () => {
+    const site = cairnSite()
+    const { client, gets } = spied(site)
+    const store = await opened(client)
+    const { board } = await boardWithCard(store)
+    gets.length = 0
+    await right(store.changesSince(board.id, '2026-12-08T12:00:07.250Z'))
+    const filter = `$filter=CairnBoardId eq ${board.id} and Modified ge datetime'2026-12-08T12:00:02Z'`
+    expect(gets.filter((g) => g.includes(filter))).toHaveLength(2)
+  })
+
+  it('leaves an unchanged board out of changesSince', async () => {
+    let t = START
+    const site = cairnSite(() => t)
+    const store = await opened(site.client)
+    const { board, card } = await boardWithCard(store)
+    t += 60_000
+    const edited = await right(store.updateCard(card.id, { title: 'Later' }))
+    const changes = await right(store.changesSince(board.id, edited.modified))
+    expect(changes.board).toBe(null)
+    expect(changes.lists).toEqual([])
+    expect(changes.cards).toEqual([edited])
+  })
+
+  it('follows odata.nextLink across pages', async () => {
+    const site = cairnSite()
+    const { client, gets } = spied(site)
+    const store = await opened(client)
+    const { board, list } = await boardWithCard(store)
+    for (const position of ['k', 'n', 'q', 't'])
+      await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: position,
+          position,
+        })
+      )
+    await right(store.createBoard({ title: 'Second' }))
+    await right(store.createBoard({ title: 'Third' }))
+    site.pageLimit = 2
+    gets.length = 0
+
+    const loaded = await right(store.loadBoard(board.id))
+    expect(loaded.cards.map((c) => c.id)).toEqual([1, 2, 3, 4, 5])
+    expect(gets.filter((g) => g.includes('$skiptoken'))).toHaveLength(2)
+    expect(await right(store.listBoards())).toHaveLength(3)
+  })
+
+  it('makes a 404 not-found for the entity and id asked about', async () => {
+    const store = await opened(cairnSite().client)
+    expect(await left(store.updateCard(CardId(42), { title: 'x' }))).toEqual({
+      kind: 'not-found',
+      entity: 'card',
+      id: 42,
+    })
+    expect(await left(store.loadBoard(BoardId(43)))).toEqual({
+      kind: 'not-found',
+      entity: 'board',
+      id: 43,
+    })
+  })
+
+  it('makes a network failure unavailable', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board } = await boardWithCard(store)
+    site.failOn = {
+      fragment: 'CairnCards',
+      error: { kind: 'network', message: 'offline' },
+    }
+    const error = await left(store.loadBoard(board.id))
+    expect(error).toMatchObject({ kind: 'unavailable' })
+    expect(error.kind === 'unavailable' && error.message).toContain('offline')
+  })
+
+  it('makes a decode failure unavailable, not a rejection', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board, list } = await boardWithCard(store)
+    delete item(site, 'CairnLists', list.id)['CairnPosition']
+    const error = await left(store.loadBoard(board.id))
+    expect(error).toMatchObject({ kind: 'unavailable' })
+    expect(error.kind === 'unavailable' && error.message).toContain(
+      'CairnPosition'
+    )
+  })
+
+  it('refuses a due date that is not a real date before writing', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { card } = await boardWithCard(store)
+    const writes = site.writes.length
+    expect(
+      await left(store.updateCard(card.id, { due: '2027-02-30' }))
+    ).toMatchObject({ kind: 'invalid' })
+    expect(site.writes).toHaveLength(writes)
+  })
+})

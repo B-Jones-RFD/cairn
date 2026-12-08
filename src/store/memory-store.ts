@@ -22,14 +22,13 @@ import type {
   Member,
 } from '../domain/board.js'
 import { BoardId, CardId, ListId } from '../domain/ids.js'
-import { isoDate } from '../domain/json.js'
-import { isValidKey } from '../domain/position.js'
 import type {
   BoardChanges,
   BoardStore,
   StoreError,
   StoreResult,
 } from './board-store.port.js'
+import { checkDue, checkPosition, checkTitle, invalid } from './checks.js'
 
 /** How to build a {@link memoryStore}. */
 export type MemoryStoreOptions = {
@@ -44,30 +43,10 @@ type Result<A> = Either<StoreError, A>
 const ok = <A>(value: A): Result<A> => Either.right<A, StoreError>(value)
 const err = <A>(error: StoreError): Result<A> =>
   Either.left<StoreError, A>(error)
-const invalid = <A>(message: string): Result<A> =>
-  err({ kind: 'invalid', message })
 
 /** Defer `work` so it runs on each `run()`, as a remote call would. */
 const defer = <A>(work: () => Result<A>): StoreResult<A> =>
   AsyncIO.from(async () => work())
-
-const checkTitle = (title: string | undefined): Result<void> =>
-  title === undefined || title.trim().length > 0
-    ? ok<void>(undefined)
-    : invalid<void>('title is blank')
-
-const checkPosition = (position: string | undefined): Result<void> =>
-  position === undefined || isValidKey(position)
-    ? ok<void>(undefined)
-    : invalid<void>(`not a position key: ${position}`)
-
-const checkDue = (due: string | null | undefined): Result<void> =>
-  due === undefined || due === null
-    ? ok<void>(undefined)
-    : isoDate(due, 'due').fold(
-        () => invalid<void>(`due is not YYYY-MM-DD: ${due}`),
-        () => ok<void>(undefined)
-      )
 
 /** Only the `keys` of `patch` that are set, so stray fields can't overwrite ids. */
 const pick = <P extends object>(

@@ -1,0 +1,733 @@
+/**
+ * The {@link BoardStore} on SharePoint: boards, lists and cards are items in
+ * the three Cairn lists (`src/sharepoint/schema.ts`), read and written through
+ * an {@link SpClient} as the signed-in person, with `odata=nometadata`.
+ *
+ * - Ids are the item IDs and `modified` is the item's `Modified`, as
+ *   SharePoint returns it (whole seconds, so two writes can share a time).
+ * - Every write is followed by a read of the item with the same `$select` and
+ *   `$expand` as a load, because neither a create nor a `MERGE` returns the
+ *   expanded person fields (a `MERGE` returns no body at all).
+ * - Updates `MERGE` only the patch's fields, with `If-Match: *`.
+ * - Before writing it makes the same checks as `MemoryStore` (blank titles,
+ *   position keys, due dates, a list on the board named), so both adapters
+ *   give the same `invalid` errors.
+ * - Reads page through `odata.nextLink`, 5000 items at a time.
+ * - `changesSince` looks 5 seconds behind the cursor ({@link OVERLAP_MS}), so
+ *   it may repeat items the caller has seen, but never misses one stamped in
+ *   the cursor's own second.
+ *
+ * Every failure is a `StoreError` in a `Left`: a 404 on an item is
+ * `not-found`, any other SharePoint, network or decode failure `unavailable`.
+ *
+ * @module
+ */
+
+import { AsyncIO, Either } from '@b-jones-rfd/func-help'
+import type {
+  Board,
+  BoardData,
+  Card,
+  CardList,
+  Member,
+} from '../domain/board.js'
+import { BoardId, CardId, ListId, MemberId } from '../domain/ids.js'
+import {
+  array,
+  boolean,
+  count,
+  fail,
+  field,
+  id,
+  isoDate,
+  nullable,
+  object,
+  ok,
+  optional,
+  positionKey,
+  string,
+  type Decoder,
+  type DecodeError,
+} from '../domain/json.js'
+import {
+  decodeWith,
+  type SpClient,
+  type SpError,
+} from '../sharepoint/client.js'
+import {
+  FIELDS,
+  LISTS,
+  restName,
+  SCHEMA,
+  type FieldDef,
+  type ListKey,
+} from '../sharepoint/schema.js'
+import type {
+  BoardChanges,
+  BoardPatch,
+  BoardStore,
+  CardPatch,
+  ListPatch,
+  StoreError,
+  StoreResult,
+} from './board-store.port.js'
+import { checkDue, checkPosition, checkTitle, invalid } from './checks.js'
+
+/**
+ * Why {@link openSharePointStore} couldn't open the store.
+ *
+ * - `not-set-up`: some of cairn's lists don't exist on the site; `missing`
+ *   names them. The setup page creates them.
+ * - `unavailable`: SharePoint couldn't be reached or answered with something
+ *   unreadable.
+ */
+export type OpenError =
+  | { readonly kind: 'not-set-up'; readonly missing: readonly string[] }
+  | { readonly kind: 'unavailable'; readonly message: string }
+
+/**
+ * How far behind the cursor `changesSince` looks. It covers writes stamped in
+ * the cursor's own second, and a write whose transaction commits a moment
+ * after a later-stamped one.
+ */
+export const OVERLAP_MS = 5000
+
+/** The most items SharePoint returns in one page. */
+const PAGE_SIZE = 5000
+
+type Entity = 'board' | 'list' | 'card'
+
+/** What a 404 means for one call: this entity and id don't exist. */
+type About = { readonly entity: Entity; readonly id: number } | null
+
+/** Carries a {@link StoreError} out of the async work below. */
+class Stop {
+  constructor(readonly error: StoreError) {}
+}
+
+/** The `Right` of `either`, or stop with its `Left`. */
+const must = <A>(either: Either<StoreError, A>): A =>
+  either.fold(
+    (error) => {
+      throw new Stop(error)
+    },
+    (value) => value
+  )
+
+/** Run `work`; a {@link Stop} becomes its error in a `Left`. */
+const guard = <A>(work: () => Promise<A>): StoreResult<A> =>
+  AsyncIO.from(async () => {
+    try {
+      return Either.right<A, StoreError>(await work())
+    } catch (error) {
+      if (error instanceof Stop) return Either.left<StoreError, A>(error.error)
+      throw error
+    }
+  })
+
+/** A sentence for a SharePoint failure. */
+const describeSp = (error: SpError): string => {
+  switch (error.kind) {
+    case 'http':
+      return `SharePoint answered ${error.status}: ${error.message}`
+    case 'network':
+      return `SharePoint can’t be reached: ${error.message}`
+    case 'decode':
+      return `SharePoint sent something unexpected: ${error.message}`
+    case 'no-web':
+      return error.message
+  }
+}
+
+const toStoreError = (error: SpError, about: About): StoreError =>
+  error.kind === 'http' && error.status === 404 && about !== null
+    ? { kind: 'not-found', entity: about.entity, id: about.id }
+    : { kind: 'unavailable', message: describeSp(error) }
+
+// --- Decoding ---------------------------------------------------------------
+
+/** A string `Date.parse` can read. */
+const timestamp: Decoder<string> = (input, path) =>
+  string(input, path).bind((s) =>
+    Number.isNaN(Date.parse(s)) ? fail(path, 'timestamp') : ok(s)
+  )
+
+/** A note field: `null` (never set) reads as `''`. */
+const note: Decoder<string> = (input, path) =>
+  input === null ? ok('') : string(input, path)
+
+/** A due date: `null` or `''` reads as no date. */
+const dueDate: Decoder<string | null> = (input, path) =>
+  input === null || input === '' ? ok(null) : isoDate(input, path)
+
+/** The account part of a claims login name: `i:0#.w|domain\user` → `domain\user`. */
+const accountName = (login: string): string =>
+  login.slice(login.lastIndexOf('|') + 1).trim()
+
+/**
+ * A member from a user's id, name, email and login name. The email is
+ * lowercased; a user with no email gets the account part of the login name,
+ * so every member has an id to compare on.
+ */
+const toMember = (
+  userId: number,
+  name: string,
+  email: string | null | undefined,
+  login: string,
+  path: string
+): Either<DecodeError, Member> => {
+  const address =
+    email !== null && email !== undefined && email.trim() !== ''
+      ? email
+      : accountName(login)
+  return address === ''
+    ? fail<Member>(path, 'an email or a login name')
+    : ok<Member>({ userId, email: MemberId(address), name })
+}
+
+/** One expanded person: `{ Id, Title, EMail, Name }`. */
+const person: Decoder<Member> = (input, path) =>
+  object(input, path).bind((o) =>
+    Either.sequence([
+      field(o, 'Id', count, path),
+      field(o, 'Title', string, path),
+      field(o, 'EMail', optional(nullable(string)), path),
+      field(o, 'Name', string, path),
+    ]).bind(([userId, name, email, login]) =>
+      toMember(userId, name, email, login, path)
+    )
+  )
+
+/** An expanded multi-person field; no value at all reads as nobody. */
+const people: Decoder<readonly Member[]> = (input, path) =>
+  input === null ? ok([]) : array(person)(input, path)
+
+/** `_api/web/currentuser`: `{ Id, Title, Email, LoginName }`. */
+const currentUserDecoder: Decoder<Member> = (input, path) =>
+  object(input, path).bind((o) =>
+    Either.sequence([
+      field(o, 'Id', count, path),
+      field(o, 'Title', string, path),
+      field(o, 'Email', optional(nullable(string)), path),
+      field(o, 'LoginName', string, path),
+    ]).bind(([userId, name, email, login]) =>
+      toMember(userId, name, email, login, path)
+    )
+  )
+
+const name = (f: FieldDef): string => f.internalName
+const rest = (f: FieldDef): string => restName(f)
+
+const boardDecoder: Decoder<Board> = (input, path) =>
+  object(input, path).bind((o) =>
+    Either.sequence([
+      field(o, 'Id', id(BoardId), path),
+      field(o, 'Title', string, path),
+      field(o, rest(FIELDS.description), note, path),
+      field(o, name(FIELDS.members), people, path),
+      field(o, rest(FIELDS.archived), boolean, path),
+      field(o, 'Modified', timestamp, path),
+    ]).map(
+      ([boardId, title, description, members, archived, modified]): Board => ({
+        id: boardId,
+        title,
+        description,
+        members,
+        archived,
+        modified,
+      })
+    )
+  )
+
+const listDecoder: Decoder<CardList> = (input, path) =>
+  object(input, path).bind((o) =>
+    Either.sequence([
+      field(o, 'Id', id(ListId), path),
+      field(o, rest(FIELDS.board), id(BoardId), path),
+      field(o, 'Title', string, path),
+      field(o, rest(FIELDS.position), positionKey, path),
+      field(o, rest(FIELDS.archived), boolean, path),
+      field(o, 'Modified', timestamp, path),
+    ]).map(
+      ([listId, boardId, title, position, archived, modified]): CardList => ({
+        id: listId,
+        boardId,
+        title,
+        position,
+        archived,
+        modified,
+      })
+    )
+  )
+
+const cardDecoder: Decoder<Card> = (input, path) =>
+  object(input, path).bind((o) =>
+    Either.sequence([
+      field(o, 'Id', id(CardId), path),
+      field(o, rest(FIELDS.board), id(BoardId), path),
+      field(o, rest(FIELDS.list), id(ListId), path),
+      field(o, 'Title', string, path),
+      field(o, rest(FIELDS.description), note, path),
+      field(o, rest(FIELDS.position), positionKey, path),
+      field(o, name(FIELDS.assignees), people, path),
+      field(o, rest(FIELDS.due), dueDate, path),
+      field(o, rest(FIELDS.archived), boolean, path),
+      field(o, 'Modified', timestamp, path),
+    ]).map(
+      ([
+        cardId,
+        boardId,
+        listId,
+        title,
+        description,
+        position,
+        assignees,
+        due,
+        archived,
+        modified,
+      ]): Card => ({
+        id: cardId,
+        boardId,
+        listId,
+        title,
+        description,
+        position,
+        assignees,
+        due,
+        archived,
+        modified,
+      })
+    )
+  )
+
+type Page<A> = { readonly items: readonly A[]; readonly next: string | null }
+
+/** One page of items: `{ value: [...], 'odata.nextLink'?: url }`. */
+const pageOf =
+  <A>(item: Decoder<A>): Decoder<Page<A>> =>
+  (input, path) =>
+    object(input, path).bind((o) =>
+      Either.sequence([
+        field(o, 'value', array(item), path),
+        field(o, 'odata.nextLink', optional(string), path),
+      ]).map(([items, next]): Page<A> => ({ items, next: next ?? null }))
+    )
+
+const createdId: Decoder<number> = (input, path) =>
+  object(input, path).bind((o) => field(o, 'Id', count, path))
+
+const listTitles: Decoder<readonly string[]> = (input, path) =>
+  object(input, path).bind((o) =>
+    field(
+      o,
+      'value',
+      array((item, p) =>
+        object(item, p).bind((x) => field(x, 'Title', string, p))
+      ),
+      path
+    )
+  )
+
+// --- Queries ----------------------------------------------------------------
+
+/** The `$select` entries that expand person field `f`. */
+const personSelect = (f: FieldDef): string[] =>
+  ['Id', 'Title', 'EMail', 'Name'].map((sub) => `${f.internalName}/${sub}`)
+
+type Shape = { readonly select: readonly string[]; readonly expand?: string }
+
+/** What each list's items are read with. */
+const SHAPE: Readonly<Record<ListKey, Shape>> = {
+  boards: {
+    select: [
+      'Id',
+      'Title',
+      rest(FIELDS.description),
+      ...personSelect(FIELDS.members),
+      rest(FIELDS.archived),
+      'Modified',
+    ],
+    expand: name(FIELDS.members),
+  },
+  lists: {
+    select: [
+      'Id',
+      'Title',
+      rest(FIELDS.board),
+      rest(FIELDS.position),
+      rest(FIELDS.archived),
+      'Modified',
+    ],
+  },
+  cards: {
+    select: [
+      'Id',
+      'Title',
+      rest(FIELDS.board),
+      rest(FIELDS.list),
+      rest(FIELDS.position),
+      rest(FIELDS.description),
+      ...personSelect(FIELDS.assignees),
+      rest(FIELDS.due),
+      rest(FIELDS.archived),
+      'Modified',
+    ],
+    expand: name(FIELDS.assignees),
+  },
+}
+
+/** `_api/web/lists/getbytitle('…')/items` for one of cairn's lists. */
+const itemsPath = (key: ListKey): string =>
+  `_api/web/lists/getbytitle('${LISTS[key].title}')/items`
+
+/** A query string from OData options, each value URI-encoded. */
+const query = (params: Readonly<Record<string, string | undefined>>): string =>
+  Object.entries(params)
+    .flatMap(([k, v]) =>
+      v === undefined ? [] : [`${k}=${encodeURIComponent(v)}`]
+    )
+    .join('&')
+
+const shapeQuery = (key: ListKey, extra: Record<string, string> = {}) =>
+  query({
+    $select: SHAPE[key].select.join(','),
+    $expand: SHAPE[key].expand,
+    ...extra,
+  })
+
+/** `CairnBoardId eq <id>`, from the schema. */
+const onBoard = (boardId: BoardId): string =>
+  `${rest(FIELDS.board)} eq ${boardId}`
+
+/** A time as an OData `datetime'…'` literal, in whole seconds (UTC). */
+const datetime = (ms: number): string =>
+  `datetime'${new Date(ms).toISOString().slice(0, 19)}Z'`
+
+/**
+ * The web-relative path of an `odata.nextLink` (absolute or server-relative),
+ * or `null` if it points outside the web.
+ */
+const webRelative = (webUrl: string, link: string): string | null => {
+  let url: URL
+  try {
+    url = new URL(link, 'http://web.invalid')
+  } catch {
+    return null
+  }
+  const full = decodeURI(url.pathname) + url.search
+  const prefix = `${webUrl}/`
+  return full.toLowerCase().startsWith(prefix.toLowerCase())
+    ? full.slice(prefix.length)
+    : null
+}
+
+const titleFilter = SCHEMA.map((l) => `Title eq '${l.title}'`).join(' or ')
+
+const newest = (stamps: readonly string[], fallback: string): string =>
+  stamps.reduce(
+    (max, s) => (Date.parse(s) > Date.parse(max) ? s : max),
+    fallback
+  )
+
+// --- Writes -----------------------------------------------------------------
+
+type Fields = Record<string, unknown>
+
+const boardFields = (patch: BoardPatch): Fields => {
+  const out: Fields = {}
+  if (patch.title !== undefined) out['Title'] = patch.title
+  if (patch.description !== undefined)
+    out[rest(FIELDS.description)] = patch.description
+  if (patch.members !== undefined)
+    out[rest(FIELDS.members)] = patch.members.map((m) => m.userId)
+  if (patch.archived !== undefined) out[rest(FIELDS.archived)] = patch.archived
+  return out
+}
+
+const listFields = (patch: ListPatch): Fields => {
+  const out: Fields = {}
+  if (patch.title !== undefined) out['Title'] = patch.title
+  if (patch.position !== undefined) out[rest(FIELDS.position)] = patch.position
+  if (patch.archived !== undefined) out[rest(FIELDS.archived)] = patch.archived
+  return out
+}
+
+const cardFields = (patch: CardPatch): Fields => {
+  const out: Fields = {}
+  if (patch.listId !== undefined) out[rest(FIELDS.list)] = patch.listId
+  if (patch.title !== undefined) out['Title'] = patch.title
+  if (patch.description !== undefined)
+    out[rest(FIELDS.description)] = patch.description
+  if (patch.position !== undefined) out[rest(FIELDS.position)] = patch.position
+  if (patch.assignees !== undefined)
+    out[rest(FIELDS.assignees)] = patch.assignees.map((m) => m.userId)
+  if (patch.due !== undefined) out[rest(FIELDS.due)] = patch.due
+  if (patch.archived !== undefined) out[rest(FIELDS.archived)] = patch.archived
+  return out
+}
+
+// --- The adapter ------------------------------------------------------------
+
+const sharePointStore = (client: SpClient): BoardStore => {
+  /** GET `path`; a failure stops the call. */
+  const get = async (path: string, about: About): Promise<unknown> =>
+    must((await client.get(path).run()).mapLeft((e) => toStoreError(e, about)))
+
+  /** POST `body` to `path`, optionally as a `MERGE`; a failure stops the call. */
+  const post = async (
+    path: string,
+    body: Fields,
+    about: About,
+    merge = false
+  ): Promise<unknown> =>
+    must(
+      (
+        await client.post(path, body, merge ? { method: 'MERGE' } : {}).run()
+      ).mapLeft((e) => toStoreError(e, about))
+    )
+
+  /** Decode a body; a decode failure stops the call as `unavailable`. */
+  const decode = <A>(body: unknown, decoder: Decoder<A>): A =>
+    must(
+      decodeWith(body, decoder).mapLeft((e): StoreError => ({
+        kind: 'unavailable',
+        message: describeSp(e),
+      }))
+    )
+
+  /** Every item of list `key` matching `filter`, following `odata.nextLink`. */
+  const readAll = async <A>(
+    key: ListKey,
+    decoder: Decoder<A>,
+    filter?: string
+  ): Promise<A[]> => {
+    const out: A[] = []
+    let next: string | null = `${itemsPath(key)}?${shapeQuery(key, {
+      ...(filter === undefined ? {} : { $filter: filter }),
+      $top: String(PAGE_SIZE),
+    })}`
+    while (next !== null) {
+      const page: Page<A> = decode(await get(next, null), pageOf(decoder))
+      out.push(...page.items)
+      if (page.next === null) next = null
+      else {
+        next = webRelative(client.webUrl, page.next)
+        if (next === null)
+          throw new Stop({
+            kind: 'unavailable',
+            message: `SharePoint’s next-page link is outside this site: ${page.next}`,
+          })
+      }
+    }
+    return out
+  }
+
+  /** Item `itemId` of list `key`; a 404 is `not-found` for `entity`. */
+  const readItem = async <A>(
+    key: ListKey,
+    entity: Entity,
+    itemId: number,
+    decoder: Decoder<A>
+  ): Promise<A> =>
+    decode(
+      await get(`${itemsPath(key)}(${itemId})?${shapeQuery(key)}`, {
+        entity,
+        id: itemId,
+      }),
+      decoder
+    )
+
+  const readBoard = (boardId: BoardId) =>
+    readItem('boards', 'board', boardId, boardDecoder)
+  const readList = (listId: ListId) =>
+    readItem('lists', 'list', listId, listDecoder)
+  const readCard = (cardId: CardId) =>
+    readItem('cards', 'card', cardId, cardDecoder)
+
+  /** Create an item in list `key`; its new item ID. */
+  const create = async (key: ListKey, fields: Fields): Promise<number> =>
+    decode(await post(itemsPath(key), fields, null), createdId)
+
+  /** `MERGE` `fields` into item `itemId` of list `key`. */
+  const merge = async (
+    key: ListKey,
+    entity: Entity,
+    itemId: number,
+    fields: Fields
+  ): Promise<void> => {
+    await post(
+      `${itemsPath(key)}(${itemId})`,
+      fields,
+      { entity, id: itemId },
+      true
+    )
+  }
+
+  /** List `listId`, if it is on board `boardId`. */
+  const listOn = async (
+    boardId: BoardId,
+    listId: ListId
+  ): Promise<CardList> => {
+    const list = await readList(listId)
+    if (list.boardId !== boardId)
+      must(invalid<void>(`list ${listId} is not on board ${boardId}`))
+    return list
+  }
+
+  let me: Member | null = null
+  const currentUser = async (): Promise<Member> => {
+    if (me === null)
+      me = decode(
+        await get(
+          `_api/web/currentuser?${query({ $select: 'Id,Title,Email,LoginName' })}`,
+          null
+        ),
+        currentUserDecoder
+      )
+    return me
+  }
+
+  return {
+    currentUser: () => guard(currentUser),
+
+    listBoards: () => guard(() => readAll('boards', boardDecoder)),
+
+    loadBoard: (boardId) =>
+      guard(async (): Promise<BoardData> => {
+        const board = await readBoard(boardId)
+        const lists = await readAll('lists', listDecoder, onBoard(boardId))
+        const cards = await readAll('cards', cardDecoder, onBoard(boardId))
+        return { board, lists, cards }
+      }),
+
+    createBoard: ({ title, description = '' }) =>
+      guard(async () => {
+        must(checkTitle(title))
+        const user = await currentUser()
+        const created = await create('boards', {
+          Title: title,
+          [rest(FIELDS.description)]: description,
+          [rest(FIELDS.members)]: [user.userId],
+          [rest(FIELDS.archived)]: false,
+        })
+        return readBoard(BoardId(created))
+      }),
+
+    createList: ({ boardId, title, position }) =>
+      guard(async () => {
+        await readBoard(boardId)
+        must(checkTitle(title).bind(() => checkPosition(position)))
+        const created = await create('lists', {
+          Title: title,
+          [rest(FIELDS.board)]: boardId,
+          [rest(FIELDS.position)]: position,
+          [rest(FIELDS.archived)]: false,
+        })
+        return readList(ListId(created))
+      }),
+
+    createCard: ({ boardId, listId, title, position }) =>
+      guard(async () => {
+        await readBoard(boardId)
+        await listOn(boardId, listId)
+        must(checkTitle(title).bind(() => checkPosition(position)))
+        const created = await create('cards', {
+          Title: title,
+          [rest(FIELDS.board)]: boardId,
+          [rest(FIELDS.list)]: listId,
+          [rest(FIELDS.position)]: position,
+          [rest(FIELDS.archived)]: false,
+        })
+        return readCard(CardId(created))
+      }),
+
+    updateBoard: (boardId, patch) =>
+      guard(async () => {
+        must(checkTitle(patch.title))
+        await merge('boards', 'board', boardId, boardFields(patch))
+        return readBoard(boardId)
+      }),
+
+    updateList: (listId, patch) =>
+      guard(async () => {
+        must(checkTitle(patch.title).bind(() => checkPosition(patch.position)))
+        await merge('lists', 'list', listId, listFields(patch))
+        return readList(listId)
+      }),
+
+    updateCard: (cardId, patch) =>
+      guard(async () => {
+        if (patch.listId !== undefined) {
+          const card = await readCard(cardId)
+          await listOn(card.boardId, patch.listId)
+        }
+        must(
+          checkTitle(patch.title)
+            .bind(() => checkPosition(patch.position))
+            .bind(() => checkDue(patch.due))
+        )
+        await merge('cards', 'card', cardId, cardFields(patch))
+        return readCard(cardId)
+      }),
+
+    changesSince: (boardId, cursor) =>
+      guard(async (): Promise<BoardChanges> => {
+        const since = Date.parse(cursor)
+        if (Number.isNaN(since))
+          must(invalid<void>(`not an ISO timestamp: ${cursor}`))
+        // Whole seconds, as SharePoint stamps them; flooring only widens the window.
+        const from = Math.floor((since - OVERLAP_MS) / 1000) * 1000
+        const filter = `${onBoard(boardId)} and Modified ge ${datetime(from)}`
+        const current = await readBoard(boardId)
+        const lists = await readAll('lists', listDecoder, filter)
+        const cards = await readAll('cards', cardDecoder, filter)
+        const board = Date.parse(current.modified) >= from ? current : null
+        return {
+          board,
+          lists,
+          cards,
+          cursor: newest(
+            [
+              ...(board === null ? [] : [board.modified]),
+              ...lists.map((l) => l.modified),
+              ...cards.map((c) => c.modified),
+            ],
+            cursor
+          ),
+        }
+      }),
+  }
+}
+
+/**
+ * Open the store on the client's web: check that cairn's three lists exist
+ * (by title), then return the store. `not-set-up` names the lists that are
+ * missing. It doesn't check fields: that's the setup page's job, and a broken
+ * field shows up later as an `unavailable` decode failure.
+ */
+export const openSharePointStore = (
+  client: SpClient
+): AsyncIO<Either<OpenError, BoardStore>> =>
+  AsyncIO.from(async () => {
+    const unavailable = (e: SpError): OpenError => ({
+      kind: 'unavailable',
+      message: describeSp(e),
+    })
+    const found = (
+      await client
+        .get(
+          `_api/web/lists?${query({ $select: 'Title', $filter: titleFilter })}`
+        )
+        .run()
+    )
+      .bind((body) => decodeWith(body, listTitles))
+      .mapLeft(unavailable)
+    return found.bind((titles) => {
+      const missing = SCHEMA.map((l) => l.title).filter(
+        (t) => !titles.includes(t)
+      )
+      return missing.length > 0
+        ? Either.left<OpenError, BoardStore>({ kind: 'not-set-up', missing })
+        : Either.right<BoardStore, OpenError>(sharePointStore(client))
+    })
+  })

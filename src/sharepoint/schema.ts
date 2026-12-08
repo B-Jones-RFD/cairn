@@ -1,7 +1,7 @@
 /**
  * The SharePoint lists cairn keeps its boards in, and their fields, in one
- * place. The setup page creates them from this; `SharePointStore` reads and
- * writes them through {@link restName}.
+ * place. The setup page creates them from {@link SCHEMA}; `SharePointStore` reads
+ * and writes them through {@link LISTS}, {@link FIELDS} and {@link restName}.
  *
  * Every custom field's internal name starts with `Cairn`, so it can't clash
  * with a site column such as `DueDate` (a clash makes SharePoint quietly
@@ -58,6 +58,12 @@ const position: FieldDef = {
   maxLength: 255,
 }
 
+const description: FieldDef = {
+  internalName: 'CairnDescription',
+  displayName: 'Description',
+  kind: 'Note',
+}
+
 const board: FieldDef = {
   internalName: 'CairnBoard',
   displayName: 'Board',
@@ -66,68 +72,80 @@ const board: FieldDef = {
   indexed: true,
 }
 
+const list: FieldDef = {
+  internalName: 'CairnList',
+  displayName: 'List',
+  kind: 'Lookup',
+  lookupList: 'lists',
+  indexed: true,
+}
+
+const members: FieldDef = {
+  internalName: 'CairnMembers',
+  displayName: 'Members',
+  kind: 'UserMulti',
+}
+
+const assignees: FieldDef = {
+  internalName: 'CairnAssignees',
+  displayName: 'Assignees',
+  kind: 'UserMulti',
+}
+
+const due: FieldDef = {
+  internalName: 'CairnDue',
+  displayName: 'Due date',
+  kind: 'Text',
+  maxLength: 10,
+}
+
 /**
- * cairn's lists, in creation order: a lookup names its target list by id, so
- * each list comes after the lists its lookups point at. Delete in reverse.
+ * Every custom field, by name, so code that reads and writes items (the
+ * store) refers to a definition rather than a hand-written internal name.
+ * A field shared by two lists (`archived`, `position`, `description`,
+ * `board`) is one definition.
  */
-export const SCHEMA: readonly ListDef[] = [
-  {
+export const FIELDS = {
+  archived,
+  position,
+  description,
+  board,
+  list,
+  members,
+  assignees,
+  due,
+} as const satisfies Readonly<Record<string, FieldDef>>
+
+/** Each of cairn's lists, by key. */
+export const LISTS: Readonly<Record<ListKey, ListDef>> = {
+  boards: {
     key: 'boards',
     title: 'CairnBoards',
     description: 'cairn boards.',
-    fields: [
-      {
-        internalName: 'CairnDescription',
-        displayName: 'Description',
-        kind: 'Note',
-      },
-      {
-        internalName: 'CairnMembers',
-        displayName: 'Members',
-        kind: 'UserMulti',
-      },
-      archived,
-    ],
+    fields: [description, members, archived],
   },
-  {
+  lists: {
     key: 'lists',
     title: 'CairnLists',
     description: 'cairn lists: the columns on each board.',
     fields: [board, position, archived],
   },
-  {
+  cards: {
     key: 'cards',
     title: 'CairnCards',
     description: 'cairn cards.',
-    fields: [
-      board,
-      {
-        internalName: 'CairnList',
-        displayName: 'List',
-        kind: 'Lookup',
-        lookupList: 'lists',
-        indexed: true,
-      },
-      position,
-      {
-        internalName: 'CairnDescription',
-        displayName: 'Description',
-        kind: 'Note',
-      },
-      {
-        internalName: 'CairnAssignees',
-        displayName: 'Assignees',
-        kind: 'UserMulti',
-      },
-      {
-        internalName: 'CairnDue',
-        displayName: 'Due date',
-        kind: 'Text',
-        maxLength: 10,
-      },
-      archived,
-    ],
+    fields: [board, list, position, description, assignees, due, archived],
   },
+}
+
+/**
+ * cairn's lists, in creation order: a lookup names its target list by id, so
+ * each list comes after the lists its lookups point at. Delete in reverse.
+ */
+export const SCHEMA: readonly ListDef[] = [
+  LISTS.boards,
+  LISTS.lists,
+  LISTS.cards,
 ]
 
 /**

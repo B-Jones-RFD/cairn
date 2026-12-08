@@ -5,13 +5,14 @@ Subscription Edition site, with SharePoint lists as the store: the built app is 
 `SiteAssets/cairn/` folder, and it reads and writes the lists through SharePoint's REST API as the
 signed-in person. There is no other server.
 
-This is a spike. The app runs in a browser against an in-memory store with sample boards. A separate setup
-page creates cairn's SharePoint lists on a site; the SharePoint adapter comes next.
+This is a spike. `pnpm dev` runs the app against an in-memory store with sample boards; a production build
+runs against the site's SharePoint lists. A separate setup page creates those lists.
 
 ## Layout
 
 - `src/domain` – ids, fractional positions, board entities and the helpers that order them (pure)
-- `src/store` – the `BoardStore` port and `MemoryStore`, the in-memory adapter
+- `src/store` – the `BoardStore` port and its two adapters: `MemoryStore` (in memory) and
+  `SharePointStore` (the site's lists)
 - `src/sharepoint` – the list schema, a same-origin SharePoint REST client, and the setup logic
 - `src/dev` – sample boards for `pnpm dev`
 - `src/app` – the tea-set program, its effects and the React views
@@ -24,6 +25,8 @@ page creates cairn's SharePoint lists on a site; the SharePoint adapter comes ne
 - The app talks to storage only through the `BoardStore` port. Every adapter passes the same contract
   tests.
 - The store assigns ids (SharePoint item IDs) and `modified` times; the app never invents them.
+  SharePoint stamps whole seconds, so two writes can share a `modified`: it never goes back, and asking
+  for changes since a time may repeat things already seen, never an older version of them.
 - Updates send only the changed fields, so the last write wins per field.
 - Nothing is deleted: boards, lists and cards are archived.
 - New lists and cards appear once the store has saved them.
@@ -61,6 +64,10 @@ creates them.
    **Create missing** creates whatever isn't there; it never changes a field that exists with the wrong
    type (the page reports it, and fixing it is manual).
 4. `pnpm build && pnpm deploy:sp app` (with npm: `npm run build && npm run deploy:sp app`) puts the app at `<site>/SiteAssets/cairn/index.aspx`.
+
+When the app starts it finds its site the same way as the setup page (below), checks the three lists
+exist and opens the boards. If any list is missing it says "cairn isn't set up on this site" and links to
+the setup page.
 
 **Delete lists** sends the three lists, with everything in them, to the site's recycle bin. It asks for
 the site's title first.

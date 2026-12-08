@@ -1,10 +1,13 @@
 /**
- * The app's entry: build the store, seed it, start the tea-set program, and
- * render each model with React.
+ * The app's entry: build the store, start the tea-set program, and render
+ * each model with React.
  *
- * @TODO: Switch to `SharePointStore` in production builds (brief
- * `sharepoint-store`). Until it exists, every build runs on `MemoryStore`
- * with the sample boards from `src/dev/seed.ts`.
+ * - `pnpm dev` (`import.meta.env.DEV`) runs on `MemoryStore` with the sample
+ *   boards from `src/dev/seed.ts`. Both are imported dynamically inside the
+ *   dev branch, so a production build carries neither.
+ * - A production build runs on SharePoint: find the web the page is served
+ *   from, open `SharePointStore` on it, and start. If cairn's lists don't
+ *   exist, show the not-set-up screen with a link to the setup page instead.
  *
  * @module
  */
@@ -17,8 +20,10 @@ import type { AppEnv } from '@/app/env'
 import { describeError } from '@/app/errors'
 import { appProgram, type Msg } from '@/app/program'
 import { App } from '@/app/views/App'
-import { devUser, seed } from '@/dev/seed'
-import { memoryStore } from '@/store/memory-store'
+import { NotSetUp } from '@/app/views/NotSetUp'
+import { createClient, discoverWeb } from '@/sharepoint/client'
+import type { BoardStore, StoreResult } from '@/store/board-store.port'
+import { openSharePointStore } from '@/store/sharepoint-store'
 
 import './styles.css'
 
@@ -60,14 +65,54 @@ const run = (env: AppEnv) => {
   })
 }
 
-const store = memoryStore({ user: devUser })
-seed(store)
-  .run()
-  .then(
-    (seeded) =>
-      seeded.fold(
-        (error) => fail(describeError({ kind: 'Store', error })),
-        () => run({ store })
-      ),
-    (error: unknown) => fail(message(error))
+/** Dev: run on `store` once `seed` has filled it. */
+const startDev = async (
+  store: BoardStore,
+  seed: (s: BoardStore) => StoreResult<void>
+) =>
+  (await seed(store).run()).fold(
+    (error) => fail(describeError({ kind: 'Store', error })),
+    () => run({ store })
   )
+
+// `fetch` must be called with `window` as `this`, so pass a wrapper, not the method.
+const browserFetch: typeof fetch = (input, init) => window.fetch(input, init)
+
+/** Production: `SharePointStore` on the web the page is served from. */
+const startSharePoint = async () => {
+  const web = await discoverWeb({
+    fetch: browserFetch,
+    location: window.location,
+  }).run()
+  await web.fold(
+    async (error) => fail(error.message),
+    async ({ serverRelativeUrl }) => {
+      const client = createClient(
+        { fetch: browserFetch, now: Date.now },
+        serverRelativeUrl
+      )
+      ;(await openSharePointStore(client).run()).fold(
+        (error) =>
+          error.kind === 'not-set-up'
+            ? root.render(
+                <NotSetUp
+                  missing={error.missing}
+                  setupHref={`../cairn-setup/index.aspx${window.location.search}`}
+                />
+              )
+            : fail(error.message),
+        (store) => run({ store })
+      )
+    }
+  )
+}
+
+// The dev modules are imported only in the dev branch, which a production
+// build removes (`import.meta.env.DEV` is replaced with `false`).
+;(import.meta.env.DEV
+  ? Promise.all([import('@/store/memory-store'), import('@/dev/seed')]).then(
+      ([{ memoryStore }, { devUser, seed }]) =>
+        startDev(memoryStore({ user: devUser }), seed)
+    )
+  : startSharePoint()
+).catch((error: unknown) => fail(message(error)))

@@ -1,16 +1,22 @@
 /**
  * The contract every {@link BoardStore} adapter must pass. Each adapter's test
  * file calls {@link boardStoreContract} with a factory for a fresh, empty
- * store; `memory-store.test.ts` runs it against `MemoryStore`.
+ * store and a way to move its clock on; `memory-store.test.ts` runs it
+ * against `MemoryStore`, `sharepoint-store.test.ts` against `SharePointStore`
+ * over a fake site.
  *
- * The suite only uses the port, so it can't control the store's clock: it
- * relies on the store giving each write a `modified` later than the last.
+ * Timestamps follow SharePoint's: `modified` may have whole-second
+ * resolution, so two writes can share a time. The rule is that `modified`
+ * never goes back, and that `changesSince` returns everything changed after
+ * the cursor, possibly with repeats, but never an older version than one it
+ * returned before.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Board, CardList } from '../src/domain/board.js'
 import { BoardId, CardId, ListId } from '../src/domain/ids.js'
 import type {
+  BoardChanges,
   BoardStore,
   StoreError,
   StoreResult,
@@ -39,15 +45,26 @@ const left = async <A>(io: StoreResult<A>): Promise<StoreError> =>
     }
   )
 
+const notEarlier = (a: string, b: string): boolean =>
+  Date.parse(a) >= Date.parse(b)
+
+/** A fresh, empty store under test, and its clock. */
+export type ContractStore = {
+  readonly store: BoardStore
+  /** Move the store's clock on by `ms`, so later writes land in a later second. */
+  readonly tick: (ms: number) => void
+}
+
 /** Register the contract tests for the adapter `name`. */
 export const boardStoreContract = (
   name: string,
-  makeStore: () => BoardStore | Promise<BoardStore>
+  makeStore: () => ContractStore | Promise<ContractStore>
 ): void => {
   describe(`BoardStore contract: ${name}`, () => {
     let store: BoardStore
+    let tick: (ms: number) => void
     beforeEach(async () => {
-      store = await makeStore()
+      ;({ store, tick } = await makeStore())
     })
 
     /** A board with one list, ready for cards. */
@@ -172,20 +189,21 @@ export const boardStoreContract = (
       expect(loaded.cards).toEqual([archived])
     })
 
-    it('moves modified forward on every update, never back', async () => {
+    it('never moves modified back', async () => {
       const { board, list } = await boardWithList()
       expect(later(board.modified, list.modified)).toBe(false)
       let previous = list
       for (const title of ['One', 'Two', 'Three']) {
         const next = await right(store.updateList(list.id, { title }))
-        expect(later(next.modified, previous.modified)).toBe(true)
+        expect(notEarlier(next.modified, previous.modified)).toBe(true)
         previous = next
+        tick(400)
       }
       const b = await right(store.updateBoard(board.id, { title: 'Renamed' }))
-      expect(later(b.modified, board.modified)).toBe(true)
+      expect(notEarlier(b.modified, board.modified)).toBe(true)
     })
 
-    it('changesSince returns exactly what changed after the cursor, then nothing', async () => {
+    it('changesSince returns everything changed after the cursor, at its newest version, and nothing from another board', async () => {
       const { board, list } = await boardWithList()
       const card = await right(
         store.createCard({
@@ -197,35 +215,59 @@ export const boardStoreContract = (
       )
       const elsewhere = await boardWithList()
       const cursor = newestOf(board, [list])
+      tick(1000)
 
+      await right(store.updateCard(card.id, { title: 'Second' }))
       const edited = await right(store.updateCard(card.id, { title: 'Final' }))
       await right(store.updateList(elsewhere.list.id, { title: 'Not here' }))
 
       const changes = await right(store.changesSince(board.id, cursor))
-      expect(changes.board).toBe(null)
-      expect(changes.lists).toEqual([])
-      expect(changes.cards).toEqual([edited])
+      expect(changes.cards).toContainEqual(edited)
       expect(changes.cursor).toBe(edited.modified)
 
-      const again = await right(store.changesSince(board.id, changes.cursor))
-      expect(again).toEqual({
-        board: null,
-        lists: [],
-        cards: [],
-        cursor: changes.cursor,
-      })
+      /** Everything returned is on this board, and as it is now. */
+      const current = async (c: BoardChanges) => {
+        const now = await right(store.loadBoard(board.id))
+        if (c.board !== null) expect(c.board).toEqual(now.board)
+        for (const l of c.lists) expect(now.lists).toContainEqual(l)
+        for (const k of c.cards) expect(now.cards).toContainEqual(k)
+      }
+      await current(changes)
 
+      tick(10_000)
       const renamed = await right(
         store.updateBoard(board.id, { title: 'Renamed' })
       )
       const archived = await right(
         store.updateList(list.id, { archived: true })
       )
-      const more = await right(store.changesSince(board.id, again.cursor))
+      const more = await right(store.changesSince(board.id, changes.cursor))
       expect(more.board).toEqual(renamed)
-      expect(more.lists).toEqual([archived])
-      expect(more.cards).toEqual([])
+      expect(more.lists).toContainEqual(archived)
       expect(more.cursor).toBe(archived.modified)
+      await current(more)
+    })
+
+    it('changesSince from its own cursor returns nothing newer, and keeps the cursor', async () => {
+      const { board, list } = await boardWithList()
+      const cursor = newestOf(board, [list])
+      tick(1000)
+      await right(
+        store.createCard({
+          boardId: board.id,
+          listId: list.id,
+          title: 'Draft',
+          position: 'V',
+        })
+      )
+      await right(store.updateList(list.id, { title: 'Doing' }))
+
+      const changes = await right(store.changesSince(board.id, cursor))
+      const again = await right(store.changesSince(board.id, changes.cursor))
+      expect(again.cursor).toBe(changes.cursor)
+      if (again.board !== null) expect(again.board).toEqual(changes.board)
+      for (const l of again.lists) expect(changes.lists).toContainEqual(l)
+      for (const c of again.cards) expect(changes.cards).toContainEqual(c)
     })
 
     it('gives not-found for unknown ids', async () => {

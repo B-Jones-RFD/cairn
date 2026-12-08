@@ -1,7 +1,15 @@
 /**
  * A fake SharePoint web behind the {@link SpClient} interface, for the setup
- * logic and setup page tests. It answers only the calls `setup.ts` makes,
- * keeps lists and fields in memory, and logs every write.
+ * tests and the `SharePointStore` tests. It answers only the calls
+ * `setup.ts` and `sharepoint-store.ts` make, keeps lists, fields, items and
+ * users in memory, and logs every write.
+ *
+ * Items behave as SharePoint's do, as far as the store relies on them: item
+ * IDs increase per list from 1, `Modified` is stamped in whole seconds from
+ * the injected clock, `$select` and `$expand` shape what comes back (an
+ * unset field reads as `null`), `$filter` understands `<field> eq <number>`
+ * and `<field> ge datetime'…'` joined by `and`, and `$top` pages with an
+ * absolute `odata.nextLink`.
  *
  * @module
  */
@@ -18,12 +26,30 @@ export type FakeField = {
   LookupList?: string
 }
 
+/** A list item as the fake stores it: REST field names to values. */
+export type FakeItem = {
+  Id: number
+  Modified: string
+  [field: string]: unknown
+}
+
 /** A list as the fake stores it. */
 export type FakeList = {
   Id: string
   Title: string
   ItemCount: number
   fields: FakeField[]
+  items: FakeItem[]
+  /** The last item ID handed out; IDs aren't reused. */
+  lastItemId: number
+}
+
+/** A site user, as `_api/web/currentuser` and expanded person fields show them. */
+export type FakeUser = {
+  Id: number
+  Title: string
+  Email: string
+  LoginName: string
 }
 
 /** One write the fake received. */
@@ -40,9 +66,32 @@ export type FakeSite = {
   readonly web: WebInfo
   readonly lists: FakeList[]
   readonly writes: Write[]
+  /** Everyone on the site. */
+  readonly users: FakeUser[]
+  /** Who `_api/web/currentuser` is. */
+  currentUserId: number
   /** Make every request whose path contains `fragment` fail with `error`. */
   failOn: { fragment: string; error: SpError } | null
   canManageLists: boolean
+  /** The most items one page returns, whatever `$top` asks for (SharePoint's cap is 5000). */
+  pageLimit: number
+  /** Add an empty list titled `title` (without fields) and return it. */
+  readonly addList: (title: string) => FakeList
+}
+
+/** How to build a {@link fakeSite}. */
+export type FakeSiteOptions = {
+  readonly web?: WebInfo
+  /** The clock `Modified` is stamped from, in milliseconds. Defaults to `Date.now`. */
+  readonly now?: () => number
+}
+
+/** The user the fake signs in as, unless a test changes `currentUserId`. */
+export const ANN: FakeUser = {
+  Id: 7,
+  Title: 'Ann Lee',
+  Email: 'Ann.Lee@Example.com',
+  LoginName: 'i:0#.w|corp\\ann',
 }
 
 /** Built-in fields every generic list has. */
@@ -60,25 +109,66 @@ const fail = (error: SpError) =>
   AsyncIO.of(Either.left<SpError, unknown>(error))
 const notFound = (path: string) =>
   fail({ kind: 'http', status: 404, code: null, message: `no route ${path}` })
+const badRequest = (message: string) =>
+  fail({ kind: 'http', status: 400, code: null, message })
+
+/** `Modified` as SharePoint writes it: UTC, whole seconds, no fraction. */
+const wholeSeconds = (ms: number): string =>
+  `${new Date(Math.floor(ms / 1000) * 1000).toISOString().slice(0, 19)}Z`
+
+/** Whether `item` passes `filter`, or `null` if the fake can't read it. */
+const matches = (item: FakeItem, filter: string): boolean | null => {
+  for (const clause of filter.split(' and ')) {
+    const m = /^(\w+) (eq|ge) (?:datetime'([^']+)'|(\d+))$/.exec(clause.trim())
+    if (m === null) return null
+    const [, name = '', op, date, num] = m
+    const value = item[name]
+    if (op === 'eq' && num !== undefined) {
+      if (value !== Number(num)) return false
+    } else if (op === 'ge' && date !== undefined) {
+      if (typeof value !== 'string' || Date.parse(value) < Date.parse(date))
+        return false
+    } else return null
+  }
+  return true
+}
 
 /** A new fake web with no cairn lists. */
-export const fakeSite = (
-  web: WebInfo = {
+export const fakeSite = ({
+  web = {
     title: 'Dev Site',
     url: 'https://sp.example.com/sites/dev',
     serverRelativeUrl: '/sites/dev',
-  }
-): FakeSite => {
+  },
+  now = Date.now,
+}: FakeSiteOptions = {}): FakeSite => {
   let nextGuid = 1
   const guid = (): string =>
     `00000000-0000-0000-0000-${String(nextGuid++).padStart(12, '0')}`
+
+  const newList = (Title: string): FakeList => ({
+    Id: guid(),
+    Title,
+    ItemCount: 0,
+    fields: builtIns(),
+    items: [],
+    lastItemId: 0,
+  })
 
   const site: FakeSite = {
     web,
     lists: [],
     writes: [],
+    users: [{ ...ANN }],
+    currentUserId: ANN.Id,
     failOn: null,
     canManageLists: true,
+    pageLimit: 5000,
+    addList: (title) => {
+      const list = newList(title)
+      site.lists.push(list)
+      return list
+    },
     client: {
       webUrl: web.serverRelativeUrl,
       get: (path) => respond('GET', path),
@@ -89,7 +179,7 @@ export const fakeSite = (
           verbose: options.verbose === true,
           method: options.method,
         })
-        return respond('POST', path, body)
+        return respond('POST', path, body, options.method)
       },
     },
   }
@@ -97,11 +187,150 @@ export const fakeSite = (
   const byId = (id: string): FakeList | undefined =>
     site.lists.find((l) => l.Id === id)
 
-  const respond = (verb: 'GET' | 'POST', path: string, body?: unknown) => {
+  const byTitle = (title: string): FakeList | undefined =>
+    site.lists.find((l) => l.Title.toLowerCase() === title.toLowerCase())
+
+  /** A person as `$expand` shows them, with the `subs` selected. */
+  const personView = (userId: unknown, subs: readonly string[]) => {
+    const user = site.users.find((u) => u.Id === userId)
+    if (user === undefined) return null
+    const all: Record<string, unknown> = {
+      Id: user.Id,
+      Title: user.Title,
+      EMail: user.Email,
+      Name: user.LoginName,
+    }
+    return Object.fromEntries(subs.map((sub) => [sub, all[sub] ?? null]))
+  }
+
+  /**
+   * `item` as `$select` and `$expand` shape it, or a `string` naming a
+   * selection SharePoint would refuse (a sub-field of a field not expanded).
+   */
+  const project = (
+    item: FakeItem,
+    params: URLSearchParams
+  ): Record<string, unknown> | string => {
+    const select = (params.get('$select') ?? '').split(',').filter(Boolean)
+    const expand = (params.get('$expand') ?? '').split(',').filter(Boolean)
+    if (select.length === 0) return { ...item }
+    const out: Record<string, unknown> = {}
+    const subs = new Map<string, string[]>()
+    for (const name of select) {
+      const [head = '', sub] = name.split('/')
+      if (sub === undefined) out[head] = item[head] ?? null
+      else if (!expand.includes(head)) return `${head} is not expanded`
+      else subs.set(head, [...(subs.get(head) ?? []), sub])
+    }
+    for (const [head, picked] of subs) {
+      const ids = item[`${head}Id`]
+      out[head] = Array.isArray(ids)
+        ? ids.map((u) => personView(u, picked)).filter((p) => p !== null)
+        : []
+    }
+    return out
+  }
+
+  /** GET on a list's items: one item, or a page of the matching ones. */
+  const readItems = (
+    list: FakeList,
+    itemId: number | null,
+    query: string,
+    path: string
+  ) => {
+    const params = new URLSearchParams(query)
+    if (itemId !== null) {
+      const item = list.items.find((i) => i.Id === itemId)
+      if (item === undefined)
+        return notFound(`Item ${itemId} does not exist in ${list.Title}`)
+      const shaped = project(item, params)
+      return typeof shaped === 'string' ? badRequest(shaped) : ok(shaped)
+    }
+    const filter = params.get('$filter')
+    const after = /p_ID=(\d+)/.exec(params.get('$skiptoken') ?? '')?.[1]
+    const top = Math.min(Number(params.get('$top') ?? '100'), site.pageLimit)
+    const matching: FakeItem[] = []
+    for (const item of [...list.items].sort((a, b) => a.Id - b.Id)) {
+      if (after !== undefined && item.Id <= Number(after)) continue
+      if (filter !== null) {
+        const pass = matches(item, filter)
+        if (pass === null) return badRequest(`can't read $filter ${filter}`)
+        if (!pass) continue
+      }
+      matching.push(item)
+    }
+    const page = matching.slice(0, top)
+    const value: Record<string, unknown>[] = []
+    for (const item of page) {
+      const shaped = project(item, params)
+      if (typeof shaped === 'string') return badRequest(shaped)
+      value.push(shaped)
+    }
+    const last = page[page.length - 1]
+    if (matching.length <= top || last === undefined) return ok({ value })
+    const nextParams = new URLSearchParams(params)
+    nextParams.set('$skiptoken', `Paged=TRUE&p_ID=${last.Id}`)
+    const base = path.split('?')[0] ?? path
+    return ok({
+      value,
+      'odata.nextLink': `${web.url}/${base}?${nextParams.toString()}`,
+    })
+  }
+
+  /** POST on a list's items: create one, or `MERGE` into one. */
+  const writeItems = (
+    list: FakeList,
+    itemId: number | null,
+    body: unknown,
+    method: 'MERGE' | 'DELETE' | undefined
+  ) => {
+    const fields = { ...(body as Record<string, unknown>) }
+    if (itemId === null) {
+      if (method !== undefined) return badRequest(`${method} on a collection`)
+      const item: FakeItem = {
+        ...fields,
+        Id: ++list.lastItemId,
+        Modified: wholeSeconds(now()),
+      }
+      list.items.push(item)
+      list.ItemCount = list.items.length
+      return ok({ ...item })
+    }
+    const item = list.items.find((i) => i.Id === itemId)
+    if (item === undefined)
+      return notFound(`Item ${itemId} does not exist in ${list.Title}`)
+    if (method !== 'MERGE') return badRequest('only MERGE is faked on an item')
+    Object.assign(item, fields, { Id: item.Id, Modified: wholeSeconds(now()) })
+    return ok(null)
+  }
+
+  const ITEMS =
+    /^_api\/web\/lists\/getbytitle\('([^']+)'\)\/items(?:\((\d+)\))?(?:\?(.*))?$/i
+
+  const respond = (
+    verb: 'GET' | 'POST',
+    path: string,
+    body?: unknown,
+    method?: 'MERGE' | 'DELETE'
+  ) => {
     if (site.failOn !== null && path.includes(site.failOn.fragment))
       return fail(site.failOn.error)
 
+    const items = ITEMS.exec(path)
+    if (items !== null) {
+      const list = byTitle(items[1] ?? '')
+      if (list === undefined) return notFound(`List ${items[1]} does not exist`)
+      const itemId = items[2] === undefined ? null : Number(items[2])
+      return verb === 'GET'
+        ? readItems(list, itemId, items[3] ?? '', path)
+        : writeItems(list, itemId, body, method)
+    }
+
     if (verb === 'GET') {
+      if (path.startsWith('_api/web/currentuser')) {
+        const me = site.users.find((u) => u.Id === site.currentUserId)
+        return me === undefined ? notFound(path) : ok({ ...me })
+      }
       if (path.startsWith('_api/web?'))
         return ok({
           Title: web.title,
@@ -131,13 +360,7 @@ export const fakeSite = (
 
     if (path === '_api/web/lists') {
       const { Title } = body as { Title: string }
-      const list: FakeList = {
-        Id: guid(),
-        Title,
-        ItemCount: 0,
-        fields: builtIns(),
-      }
-      site.lists.push(list)
+      const list = site.addList(Title)
       return ok({ Id: list.Id, Title })
     }
     const create =

@@ -1,10 +1,12 @@
 /**
  * The store port: everything the app reads and writes goes through a
  * {@link BoardStore}. `MemoryStore` backs `pnpm dev` and the contract tests;
- * a SharePoint adapter will back production.
+ * `SharePointStore` backs production.
  *
  * The store assigns every id and every `modified` time, as SharePoint does,
- * so the app never invents either. Updates are field patches: only the named
+ * so the app never invents either. `modified` may have whole-second
+ * resolution (SharePoint's `Modified`), so two writes can share a time: it
+ * never goes back, but it need not move forward. Updates are field patches: only the named
  * fields change (SharePoint `MERGE` with `If-Match: *`, so the last write wins
  * per field). There is no delete: archive with `{ archived: true }`.
  *
@@ -97,7 +99,8 @@ export type CardPatch = Partial<
 /**
  * What changed on a board after a cursor: the board if it changed (`null` if
  * not), and the lists and cards that changed. `cursor` is the newest
- * `modified` returned, or the cursor passed in when nothing changed.
+ * `modified` returned, or the cursor passed in when nothing came back. Treat
+ * it as opaque: pass it to the next `changesSince` call.
  */
 export type BoardChanges = {
   readonly board: Board | null
@@ -127,8 +130,12 @@ export type BoardStore = {
   /** Change the named fields of a card. */
   readonly updateCard: (id: CardId, patch: CardPatch) => StoreResult<Card>
   /**
-   * Everything on board `boardId` modified strictly after `cursor` (an ISO
-   * timestamp, such as the newest `modified` the app has seen).
+   * Everything on board `boardId` modified after `cursor` (an ISO timestamp,
+   * such as the newest `modified` the app has seen), each at its newest
+   * version. It may also return entities the caller has already seen (an
+   * adapter can look a little behind the cursor so it misses nothing), but
+   * never an older version than one it returned before, so apply changes
+   * with "replace when `modified` is newer or equal".
    */
   readonly changesSince: (
     boardId: BoardId,
