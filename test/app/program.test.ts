@@ -1,5 +1,5 @@
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
-import { Cmd, runCmd } from '@b-jones-rfd/tea-set'
+import { Cmd, Ok, flattenSubs, runCmd } from '@b-jones-rfd/tea-set'
 import { localDate } from '../../src/app/env.js'
 import { describe, expect, it } from 'vitest'
 import type { AppEnv } from '../../src/app/env.js'
@@ -9,8 +9,11 @@ import {
   type Model,
   type Msg,
 } from '../../src/app/program.js'
+import { POLL_MS, RETRY_MS, type Page } from '../../src/app/subs.js'
 import {
   cardsInList,
+  endOfList,
+  newestModified,
   visibleLists,
   type BoardData,
   type Member,
@@ -49,12 +52,22 @@ const fresh = (): BoardStore => {
 /** The fixed "today" every test runs on. */
 const TODAY = '2026-12-08'
 
+/** A page that never fires: the tests dispatch visibility and ticks themselves. */
+const quietPage: Page = {
+  document: {
+    visibilityState: 'visible',
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  },
+  every: () => () => {},
+}
+
 const app = (store: BoardStore = fresh()): App => {
-  const env: AppEnv = { store, today: () => TODAY }
+  const env: AppEnv = { store, today: () => TODAY, page: quietPage }
   return {
     program: appProgram(env),
     store,
-    model: { screen: 'loading', error: null },
+    model: { screen: 'loading', visible: true, error: null },
   }
 }
 
@@ -751,5 +764,295 @@ describe('today', () => {
 
   it('localDate gives the local calendar date', () => {
     expect(localDate(new Date(2027, 0, 5, 23, 59))).toBe('2027-01-05')
+  })
+})
+
+/** A store whose polls (`changesSince` and `listBoards`) can be switched off. */
+const unreachable = (inner: BoardStore = peopled()) => {
+  let down = false
+  const fail = AsyncIO.of(Either.left<StoreError, never>(offline))
+  const store: BoardStore = {
+    ...inner,
+    changesSince: (id, cursor) =>
+      down ? fail : inner.changesSince(id, cursor),
+    listBoards: () => (down ? fail : inner.listBoards()),
+  }
+  return { store, setDown: (value: boolean) => void (down = value) }
+}
+
+/** The poll interval `a` subscribes to, or `null` when it isn't ticking. */
+const interval = (a: App): unknown =>
+  flattenSubs(a.program.subscriptions(a.model)).find(
+    (s) => s.key === 'time/every'
+  )?.params ?? null
+
+/** Another person adds a card titled `title` at the end of `list`. */
+const theyAddCard = async (a: App, list: ListId, title: string) => {
+  const data = await stored(a)
+  const position = endOfList(data, list).getOrElse(() => {
+    throw new Error('no position')
+  })
+  ;(
+    await a.store
+      .createCard({ boardId: data.board.id, listId: list, title, position })
+      .run()
+  ).getOrElse((error) => {
+    throw new Error(JSON.stringify(error))
+  })
+}
+
+describe('polling a board', () => {
+  it('shows a card and a list rename someone else made', async () => {
+    const { a, todo } = await editing()
+    await theyAddCard(a, todo, 'Theirs')
+    await a.store.updateList(todo, { title: 'Doing' }).run()
+
+    await send(a, { kind: 'PollTick' })
+    expect(titles(a)).toEqual([
+      { title: 'Doing', cards: ['One', 'Two', 'Theirs'] },
+      { title: 'Done', cards: [] },
+    ])
+    const model = screen(a, 'board')
+    expect(model.data).toEqual(await stored(a))
+    expect(model.cursor).toBe(newestModified(model.data))
+    expect(model.polling).toBe(false)
+  })
+
+  it('shows board changes someone else made, and an archived board stays open', async () => {
+    const { a } = await editing()
+    const id = screen(a, 'board').data.board.id
+    await a.store
+      .updateBoard(id, { description: 'Theirs', archived: true })
+      .run()
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'board').data.board).toMatchObject({
+      description: 'Theirs',
+      archived: true,
+    })
+  })
+
+  it('keeps a queued edit over a newer version from the store', async () => {
+    const { a, one } = await editing()
+    const [queued, save] = a.program.update(
+      { kind: 'CardEdited', card: one, patch: { title: 'Uno' } },
+      a.model
+    )
+    a.model = queued
+    await a.store.updateCard(one, { description: 'Theirs' }).run()
+
+    await send(a, { kind: 'PollTick' })
+    expect(cardOf(a, one)).toMatchObject({
+      title: 'Uno',
+      description: 'Theirs',
+    })
+
+    await settle(a, save)
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('keeps a queued edit when a poll returns an older or equal version', async () => {
+    const { a, one } = await editing()
+    const before = cardOf(a, one)
+    const [queued] = a.program.update(
+      { kind: 'CardEdited', card: one, patch: { title: 'Uno' } },
+      a.model
+    )
+    for (const modified of [before.modified, '2000-01-01T00:00:00.000Z']) {
+      const [polling] = a.program.update({ kind: 'PollTick' }, queued)
+      const [after] = a.program.update(
+        {
+          kind: 'BoardPolled',
+          boardId: before.boardId,
+          result: Ok({
+            board: null,
+            lists: [],
+            cards: [{ ...before, title: 'Stale', modified }],
+            cursor: modified,
+          }),
+        },
+        polling
+      )
+      a.model = after
+      expect(cardOf(a, one).title).toBe('Uno')
+    }
+  })
+
+  it('ignores a tick while a poll is in flight or the board is busy', async () => {
+    const { a } = await editing()
+    const [polling, cmd] = a.program.update({ kind: 'PollTick' }, a.model)
+    expect(cmd).not.toEqual(Cmd.none)
+    expect(a.program.update({ kind: 'PollTick' }, polling)).toEqual([
+      polling,
+      Cmd.none,
+    ])
+
+    const [busy] = a.program.update(
+      { kind: 'ListAdded', title: 'Later' },
+      a.model
+    )
+    expect(a.program.update({ kind: 'PollTick' }, busy)).toEqual([
+      busy,
+      Cmd.none,
+    ])
+  })
+
+  it('does not tick while hidden, and polls at once when shown again', async () => {
+    const { a, todo } = await editing()
+    expect(interval(a)).toBe(POLL_MS)
+    await send(a, { kind: 'VisibilityChanged', visible: false })
+    expect(interval(a)).toBe(null)
+    expect(
+      flattenSubs(a.program.subscriptions(a.model)).map((s) => s.key)
+    ).toEqual(['page/visibility'])
+
+    await theyAddCard(a, todo, 'Theirs')
+    await send(a, { kind: 'PollTick' })
+    expect(titles(a)[0]?.cards).toEqual(['One', 'Two'])
+
+    await send(a, { kind: 'VisibilityChanged', visible: true })
+    expect(titles(a)[0]?.cards).toEqual(['One', 'Two', 'Theirs'])
+    expect(interval(a)).toBe(POLL_MS)
+  })
+
+  it('backs off quietly after two failures, and recovers on a success', async () => {
+    const { store, setDown } = unreachable()
+    const { a } = await editing(store)
+    setDown(true)
+
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'board')).toMatchObject({ failures: 1, error: null })
+    expect(interval(a)).toBe(POLL_MS)
+
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'board')).toMatchObject({ failures: 2, error: null })
+    expect(interval(a)).toBe(RETRY_MS)
+
+    setDown(false)
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'board')).toMatchObject({ failures: 0, error: null })
+    expect(interval(a)).toBe(POLL_MS)
+  })
+
+  it('never shows a failed poll in the banner, even a rejected one', async () => {
+    const { a } = await editing(failing('changesSince', new Error('boom')))
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'board')).toMatchObject({
+      error: null,
+      failures: 1,
+      polling: false,
+    })
+  })
+
+  it('returns to the board list with the banner when the board is gone', async () => {
+    const inner = peopled()
+    const store: BoardStore = {
+      ...inner,
+      changesSince: (id) =>
+        AsyncIO.of(
+          Either.left<StoreError, never>({
+            kind: 'not-found',
+            entity: 'board',
+            id,
+          })
+        ),
+    }
+    const { a } = await editing(store)
+    const id = screen(a, 'board').data.board.id
+    await send(a, { kind: 'PollTick' })
+    const model = screen(a, 'boards')
+    expect(model.error).toEqual({
+      kind: 'Store',
+      error: { kind: 'not-found', entity: 'board', id },
+    })
+    expect(model.boards.map((b) => b.title)).toEqual(['Plans'])
+  })
+
+  it('keeps the card dialog open when someone else archives the card', async () => {
+    const { a, one } = await editing()
+    await send(a, { kind: 'CardOpened', card: one })
+    await a.store.updateCard(one, { archived: true }).run()
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'board').openCard).toBe(one)
+    expect(cardOf(a, one).archived).toBe(true)
+
+    // Editing it still works and doesn't close it either.
+    await send(a, { kind: 'CardEdited', card: one, patch: { title: 'Uno' } })
+    expect(screen(a, 'board').openCard).toBe(one)
+  })
+
+  it('shows a card once when a poll brings it in before its create returns', async () => {
+    const { a, todo } = await editing()
+    const [polling, poll] = a.program.update({ kind: 'PollTick' }, a.model)
+    const [adding, add] = a.program.update(
+      { kind: 'CardAdded', list: todo, title: 'Three' },
+      polling
+    )
+    a.model = adding
+    const created = await runCmd(add)
+    const polled = await runCmd(poll)
+    for (const msg of [...polled, ...created]) await send(a, msg)
+    expect(titles(a)[0]?.cards).toEqual(['One', 'Two', 'Three'])
+    expect(await stored(a)).toEqual(screen(a, 'board').data)
+  })
+
+  it('resets the cursor from the reloaded board after a failed edit, and the next poll catches up', async () => {
+    const { store, failNextUpdate } = flaky()
+    const { a, one, todo } = await editing(store)
+    failNextUpdate()
+    await send(a, { kind: 'CardEdited', card: one, patch: { title: 'Lost' } })
+    const reloaded = screen(a, 'board')
+    expect(reloaded.cursor).toBe(newestModified(reloaded.data))
+
+    await theyAddCard(a, todo, 'Theirs')
+    await send(a, { kind: 'PollTick' })
+    expect(titles(a)[0]?.cards).toEqual(['One', 'Two', 'Theirs'])
+  })
+})
+
+describe('polling the board list', () => {
+  it('picks up a board someone else created, renamed or archived', async () => {
+    const a = await launch(app(peopled()))
+    const mine = (await a.store.createBoard({ title: 'Mine' }).run()).getOrElse(
+      () => {
+        throw new Error('not created')
+      }
+    )
+    await a.store.createBoard({ title: 'Theirs' }).run()
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'boards').boards.map((b) => b.title)).toEqual([
+      'Mine',
+      'Theirs',
+    ])
+
+    await a.store
+      .updateBoard(mine.id, { title: 'Renamed', archived: true })
+      .run()
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'boards').boards).toEqual(
+      (await a.store.listBoards().run()).getOrElse(() => [])
+    )
+  })
+
+  it('backs off after two failures without the banner, and recovers', async () => {
+    const { store, setDown } = unreachable()
+    const a = await launch(app(store))
+    setDown(true)
+    await send(a, { kind: 'PollTick' })
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'boards')).toMatchObject({ failures: 2, error: null })
+    expect(interval(a)).toBe(RETRY_MS)
+    setDown(false)
+    await send(a, { kind: 'PollTick' })
+    expect(screen(a, 'boards').failures).toBe(0)
+    expect(interval(a)).toBe(POLL_MS)
+  })
+
+  it('does not tick on the loading screen', () => {
+    const a = app()
+    expect(interval(a)).toBe(null)
+    expect(a.program.update({ kind: 'PollTick' }, a.model)).toEqual([
+      a.model,
+      Cmd.none,
+    ])
   })
 })

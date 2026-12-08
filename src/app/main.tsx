@@ -19,6 +19,7 @@ import { createRoot } from 'react-dom/client'
 import { localDate, type AppEnv } from '@/app/env'
 import { describeError } from '@/app/errors'
 import { appProgram, type Msg } from '@/app/program'
+import { browserPage } from '@/app/subs'
 import { App } from '@/app/views/App'
 import { NotSetUp } from '@/app/views/NotSetUp'
 import { createClient, discoverWeb } from '@/sharepoint/client'
@@ -68,6 +69,8 @@ const run = (env: AppEnv) => {
 /** Today's local date, for overdue marks. */
 const today = () => localDate(new Date())
 
+const page = browserPage(document)
+
 /** Dev: run on `store` once `seed` has filled it. */
 const startDev = async (
   store: BoardStore,
@@ -75,7 +78,7 @@ const startDev = async (
 ) =>
   (await seed(store).run()).fold(
     (error) => fail(describeError({ kind: 'Store', error })),
-    () => run({ store, today })
+    () => run({ store, today, page })
   )
 
 // `fetch` must be called with `window` as `this`, so pass a wrapper, not the method.
@@ -104,7 +107,7 @@ const startSharePoint = async () => {
                 />
               )
             : fail(error.message),
-        (store) => run({ store, today })
+        (store) => run({ store, today, page })
       )
     }
   )

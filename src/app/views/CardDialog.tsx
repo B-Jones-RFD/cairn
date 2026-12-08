@@ -30,7 +30,8 @@ const selectClass =
  * The open card. Each field saves on its own, as one `CardEdited` with only
  * that field: text when you leave it (or press Enter on the title), pickers
  * when they change. It shows the card from the model, so a saved edit shows
- * the store's version.
+ * the store's version, and a poll's: if someone else archives the card, it
+ * stays open, marked archived.
  */
 export function CardDialog({
   data,
@@ -48,6 +49,7 @@ export function CardDialog({
   const edit = (patch: CardPatch) =>
     dispatch({ kind: 'CardEdited', card: card.id, patch })
   const list = data.lists.find((l) => l.id === card.listId)
+  const archived = card.archived || list?.archived !== false
   const assigned = new Set(card.assignees.map((m) => m.userId))
   // Members, then anyone still assigned who is no longer a member, so they
   // can be unassigned.
@@ -77,13 +79,15 @@ export function CardDialog({
           <DialogDescription>
             In <strong>{list?.title ?? 'an unknown list'}</strong>. Changes save
             as you make them.
+            {archived
+              ? ' This card is archived; restore it from the Archived panel.'
+              : null}
           </DialogDescription>
         </DialogHeader>
 
         <div className='flex flex-col gap-1.5'>
           <Label>Title</Label>
           <SavedText
-            key={card.title}
             value={card.title}
             label='Title'
             disabled={busy}
@@ -94,7 +98,6 @@ export function CardDialog({
         <div className='flex flex-col gap-1.5'>
           <Label>Description</Label>
           <SavedText
-            key={card.description}
             value={card.description}
             label='Description'
             placeholder='Add more detail…'
@@ -190,7 +193,7 @@ export function CardDialog({
         <DialogFooter>
           <Button
             variant='destructive'
-            disabled={busy}
+            disabled={busy || card.archived}
             onClick={() => edit({ archived: true })}
           >
             <ArchiveIcon data-icon='inline-start' />

@@ -4,8 +4,9 @@ import type { Model, Msg } from '@/app/program'
 import { BoardList } from '@/app/views/BoardList'
 import { BoardView } from '@/app/views/BoardView'
 import { ErrorBanner } from '@/app/views/ErrorBanner'
+import { RetryNote } from '@/app/views/RetryNote'
 
-/** The whole page: the error banner over the current screen. */
+/** The whole page: the error banner and the retry note over the current screen. */
 export function App({
   model,
   dispatch,
@@ -16,6 +17,9 @@ export function App({
   return (
     <main className='flex h-screen flex-col p-6'>
       <ErrorBanner error={model.error} dispatch={dispatch} />
+      {model.screen === 'loading' ? null : (
+        <RetryNote failures={model.failures} />
+      )}
       {model.screen === 'loading' ? (
         <p className='text-muted-foreground'>Loading…</p>
       ) : model.screen === 'boards' ? (

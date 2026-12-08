@@ -7,7 +7,10 @@ import { Input } from '@/app/components/ui/input'
  * Text that turns into a field when clicked: Enter or leaving the field saves
  * (only if the text changed), Escape cancels. What it shows comes from the
  * model, so a refused edit reverts to the stored value. While the field is
- * showing, pressing in it doesn't start a drag of whatever holds it.
+ * showing it keeps what the person types, even if the stored value changes
+ * (a poll), and "changed" means changed from the text the edit started with,
+ * so leaving it untouched never writes an older value back. While the field
+ * is showing, pressing in it doesn't start a drag of whatever holds it.
  */
 export function InlineText({
   value,
@@ -30,11 +33,13 @@ export function InlineText({
   // Set once Enter, Escape or blur has ended the edit, so the blur that can
   // follow removing the field doesn't save a second time.
   const ended = useRef(false)
+  // The text the edit started from.
+  const start = useRef(value)
 
   const end = (save: boolean) => {
     if (ended.current || draft === null) return
     ended.current = true
-    if (save && draft !== value) onSave(draft)
+    if (save && draft !== start.current) onSave(draft)
     setDraft(null)
   }
 
@@ -51,6 +56,7 @@ export function InlineText({
         )}
         onClick={() => {
           ended.current = false
+          start.current = value
           setDraft(value)
         }}
       >

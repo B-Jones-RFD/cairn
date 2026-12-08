@@ -7,8 +7,8 @@ the site, and it reads and writes the lists through SharePoint's REST API as the
 Status: spike. The domain model, the `BoardStore` port and both adapters are tested. The app (board
 list, create a board, lists and cards; editing boards, lists and cards in place and in a card dialog,
 members, archive and restore, drag-and-drop to reorder lists and cards) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
-production build. A separate setup page checks, creates and deletes the lists. Polling (`changesSince`)
-is implemented but the app doesn't call it yet.
+production build. A separate setup page checks, creates and deletes the lists. While the tab is visible, the
+board list and an open board poll every 15 s (`src/app/subs.ts`; a board uses `changesSince`).
 
 ## How work arrives
 
@@ -54,7 +54,7 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
   same-origin REST client, shared by the setup page and `SharePointStore`) and `setup.ts` (check,
   create, recycle; imported only by the setup page, never by the app).
 - `src/dev` – sample data for `pnpm dev`.
-- `src/app` – the tea-set program (`program.ts`), its effects over an injected `AppEnv` (the store),
+- `src/app` – the tea-set program (`program.ts`), its subscriptions (`subs.ts`: visibility and the poll timer), its effects over an injected `AppEnv` (the store),
   React views and the entry `main.tsx`. `main.tsx` picks the store: `MemoryStore` and the seed when
   `import.meta.env.DEV` (imported dynamically, so a production build carries neither), otherwise
   `discoverWeb` → `createClient` → `openSharePointStore`, with a not-set-up screen linking to

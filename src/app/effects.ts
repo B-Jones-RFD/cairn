@@ -21,6 +21,7 @@ import {
   endOfList,
   endOfLists,
   type Board,
+  type BoardChanges,
   type BoardData,
   type Card,
   type CardList,
@@ -90,6 +91,14 @@ export const start = (env: AppEnv): Task<AppError, Start> =>
 /** List the boards. */
 export const listBoards = (env: AppEnv): Task<AppError, readonly Board[]> =>
   task(() => call(env.store.listBoards()))
+
+/** What changed on board `id` after `cursor`, for a poll. */
+export const pollBoard = (
+  env: AppEnv,
+  id: BoardId,
+  cursor: string
+): Task<AppError, BoardChanges> =>
+  task(() => call(env.store.changesSince(id, cursor)))
 
 /** Create a board titled `title`; it opens empty. */
 export const createBoard = (

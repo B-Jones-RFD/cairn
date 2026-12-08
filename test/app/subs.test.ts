@@ -1,0 +1,152 @@
+import { flattenSubs, type Teardown } from '@b-jones-rfd/tea-set'
+import { describe, expect, it } from 'vitest'
+import type { Model, Msg } from '../../src/app/program.js'
+import {
+  POLL_MS,
+  RETRY_MS,
+  every,
+  subscriptions,
+  visibility,
+  type Page,
+} from '../../src/app/subs.js'
+import type { Board, Member } from '../../src/domain/board.js'
+import { BoardId, MemberId } from '../../src/domain/ids.js'
+
+/** A page whose visibility and timers the test drives. */
+const fakePage = () => {
+  const listeners = new Set<() => void>()
+  const timers = new Map<number, () => void>()
+  const state = { visibility: 'visible' }
+  const page: Page = {
+    document: {
+      get visibilityState() {
+        return state.visibility
+      },
+      addEventListener: (_type, listener) => void listeners.add(listener),
+      removeEventListener: (_type, listener) => void listeners.delete(listener),
+    },
+    every: (ms, tick): Teardown => {
+      timers.set(ms, tick)
+      return () => void timers.delete(ms)
+    },
+  }
+  const setVisibility = (value: string) => {
+    state.visibility = value
+    for (const listener of listeners) listener()
+  }
+  return { page, listeners, timers, setVisibility }
+}
+
+const ann: Member = {
+  userId: 7,
+  email: MemberId('ann@example.com'),
+  name: 'Ann',
+}
+
+const theBoard: Board = {
+  id: BoardId(1),
+  title: 'Plans',
+  description: '',
+  members: [ann],
+  archived: false,
+  modified: '2026-12-08T00:00:00.000Z',
+}
+
+const boards = (visible: boolean, failures = 0): Model => ({
+  screen: 'boards',
+  user: ann,
+  boards: [theBoard],
+  busy: false,
+  error: null,
+  visible,
+  polling: false,
+  failures,
+})
+
+const board = (visible: boolean, failures = 0): Model => ({
+  screen: 'board',
+  user: ann,
+  data: { board: theBoard, lists: [], cards: [] },
+  cursor: theBoard.modified,
+  today: '2026-12-08',
+  openCard: null,
+  panel: null,
+  siteUsers: null,
+  saving: [],
+  busy: false,
+  error: null,
+  visible,
+  polling: false,
+  failures,
+})
+
+/** Each source's key and params. */
+const sources = (model: Model) =>
+  flattenSubs(subscriptions(fakePage().page, model)).map((s) => [
+    s.key,
+    s.params,
+  ])
+
+describe('subscriptions', () => {
+  it('only watches visibility while loading or hidden', () => {
+    const only = [['page/visibility', null]]
+    expect(sources({ screen: 'loading', visible: true, error: null })).toEqual(
+      only
+    )
+    expect(sources(boards(false))).toEqual(only)
+    expect(sources(board(false))).toEqual(only)
+  })
+
+  it('ticks every POLL_MS while visible on the board list or a board', () => {
+    const ticking = [
+      ['page/visibility', null],
+      ['time/every', POLL_MS],
+    ]
+    expect(sources(boards(true))).toEqual(ticking)
+    expect(sources(board(true))).toEqual(ticking)
+    expect(sources(board(true, 1))).toEqual(ticking)
+  })
+
+  it('ticks every RETRY_MS after two failures in a row', () => {
+    const retrying = [
+      ['page/visibility', null],
+      ['time/every', RETRY_MS],
+    ]
+    expect(sources(boards(true, 2))).toEqual(retrying)
+    expect(sources(board(true, 5))).toEqual(retrying)
+  })
+})
+
+describe('visibility', () => {
+  it('reports at start and on every change, and stops listening on teardown', () => {
+    const { page, listeners, setVisibility } = fakePage()
+    const seen: Msg[] = []
+    const [source] = flattenSubs(visibility(page))
+    if (source === undefined) throw new Error('no source')
+    const stop = source.start(source.params, (msg: Msg) => seen.push(msg))
+    setVisibility('hidden')
+    setVisibility('visible')
+    expect(seen).toEqual([
+      { kind: 'VisibilityChanged', visible: true },
+      { kind: 'VisibilityChanged', visible: false },
+      { kind: 'VisibilityChanged', visible: true },
+    ])
+    stop()
+    expect(listeners.size).toBe(0)
+  })
+})
+
+describe('every', () => {
+  it('sends PollTick on each tick at its interval, until torn down', () => {
+    const { page, timers } = fakePage()
+    const seen: Msg[] = []
+    const [source] = flattenSubs(every(page, POLL_MS))
+    if (source === undefined) throw new Error('no source')
+    const stop = source.start(source.params, (msg: Msg) => seen.push(msg))
+    timers.get(POLL_MS)?.()
+    timers.get(POLL_MS)?.()
+    expect(seen).toEqual([{ kind: 'PollTick' }, { kind: 'PollTick' }])
+    stop()
+    expect(timers.size).toBe(0)
+  })
+})

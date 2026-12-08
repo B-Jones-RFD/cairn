@@ -16,6 +16,7 @@
 import type { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import type {
   Board,
+  BoardChanges,
   BoardData,
   Card,
   CardList,
@@ -96,18 +97,8 @@ export type CardPatch = Partial<
   >
 >
 
-/**
- * What changed on a board after a cursor: the board if it changed (`null` if
- * not), and the lists and cards that changed. `cursor` is the newest
- * `modified` returned, or the cursor passed in when nothing came back. Treat
- * it as opaque: pass it to the next `changesSince` call.
- */
-export type BoardChanges = {
-  readonly board: Board | null
-  readonly lists: readonly CardList[]
-  readonly cards: readonly Card[]
-  readonly cursor: string
-}
+/** What changed on a board after a cursor (defined in the domain, which merges it). */
+export type { BoardChanges } from '../domain/board.js'
 
 /** Where boards are kept. */
 export type BoardStore = {

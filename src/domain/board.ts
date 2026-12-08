@@ -67,6 +67,78 @@ export type BoardData = {
   readonly cards: readonly Card[]
 }
 
+/**
+ * What changed on a board after a cursor: the board if it changed (`null` if
+ * not), and the lists and cards that changed. `cursor` is the newest
+ * `modified` returned, or the cursor passed in when nothing came back. Treat
+ * it as opaque: pass it to the next `changesSince` call.
+ */
+export type BoardChanges = {
+  readonly board: Board | null
+  readonly lists: readonly CardList[]
+  readonly cards: readonly Card[]
+  readonly cursor: string
+}
+
+/** Whether `incoming` is as new as `current` or newer, by `modified`. */
+const notOlder = (
+  incoming: { readonly modified: string },
+  current: { readonly modified: string }
+): boolean => Date.parse(incoming.modified) >= Date.parse(current.modified)
+
+/**
+ * `items` with `incoming` applied: an item with a known id replaces the one
+ * there when its `modified` is newer or equal; one with a new id is added at
+ * the end. Within `incoming`, the newest version of an id wins.
+ */
+const mergeById = <
+  T extends { readonly id: number; readonly modified: string },
+>(
+  items: readonly T[],
+  incoming: readonly T[]
+): readonly T[] => {
+  if (incoming.length === 0) return items
+  const byId = new Map<number, T>(items.map((item) => [item.id, item]))
+  for (const item of incoming) {
+    const current = byId.get(item.id)
+    if (current === undefined || notOlder(item, current))
+      byId.set(item.id, item)
+  }
+  return [...byId.values()]
+}
+
+/**
+ * `data` with `changes` applied, as a poll does: a board, list or card whose
+ * `modified` is newer than or equal to the copy in `data` replaces it, an
+ * older one is ignored, and lists and cards with unknown ids are added. A
+ * changed board with a different id is ignored. Applying the same changes
+ * twice gives the same data. `changes.cursor` isn't used here.
+ */
+export const applyChanges = (
+  data: BoardData,
+  changes: BoardChanges
+): BoardData => ({
+  board:
+    changes.board !== null &&
+    changes.board.id === data.board.id &&
+    notOlder(changes.board, data.board)
+      ? changes.board
+      : data.board,
+  lists: mergeById(data.lists, changes.lists),
+  cards: mergeById(data.cards, changes.cards),
+})
+
+/**
+ * The newest `modified` in `data`, from the board, its lists and its cards:
+ * where a poll with `changesSince` starts after a load.
+ */
+export const newestModified = (data: BoardData): string =>
+  [...data.lists, ...data.cards].reduce(
+    (max, item) =>
+      Date.parse(item.modified) > Date.parse(max) ? item.modified : max,
+    data.board.modified
+  )
+
 type Placed = { readonly id: number; readonly position: string }
 
 /**

@@ -6,6 +6,7 @@
  */
 
 import type { BoardStore } from '../store/board-store.port.js'
+import type { Page } from './subs.js'
 
 /** The app's dependencies, as its effects see them. */
 export type AppEnv = {
@@ -13,6 +14,8 @@ export type AppEnv = {
   readonly store: BoardStore
   /** Today's local date, `YYYY-MM-DD`: what "overdue" is measured against. */
   readonly today: () => string
+  /** The page the subscriptions watch: its visibility and the poll timer. */
+  readonly page: Page
 }
 
 const pad = (n: number, width: number): string => String(n).padStart(width, '0')

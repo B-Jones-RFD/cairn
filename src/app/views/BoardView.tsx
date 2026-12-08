@@ -94,15 +94,22 @@ export function BoardView({
           <ArrowLeftIcon />
         </Button>
         <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
-          <InlineText
-            value={board.title}
-            label='Board title'
-            disabled={busy}
-            className='text-xl font-semibold'
-            onSave={(title) =>
-              dispatch({ kind: 'BoardEdited', patch: { title } })
-            }
-          />
+          <div className='flex max-w-full items-center gap-2'>
+            <InlineText
+              value={board.title}
+              label='Board title'
+              disabled={busy}
+              className='text-xl font-semibold'
+              onSave={(title) =>
+                dispatch({ kind: 'BoardEdited', patch: { title } })
+              }
+            />
+            {board.archived ? (
+              <span className='shrink-0 rounded-md border px-1.5 text-xs text-muted-foreground'>
+                Archived
+              </span>
+            ) : null}
+          </div>
           <InlineText
             value={board.description}
             label='Board description'

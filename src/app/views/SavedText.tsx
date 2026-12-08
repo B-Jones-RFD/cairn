@@ -5,8 +5,12 @@ import { Textarea } from '@/app/components/ui/textarea'
 
 /**
  * A field that saves on its own when the person leaves it (or presses Enter,
- * on a single line), if the text changed. Escape drops the change. Give it
- * `key={value}` so it starts over when the stored value changes.
+ * on a single line), if they changed the text. Escape drops the change.
+ *
+ * While it has focus it keeps what the person is typing, even if the stored
+ * `value` changes underneath (a poll bringing someone else's edit); once it
+ * loses focus it shows the stored value again. Leaving it without changing
+ * anything saves nothing, so it never writes back a value it didn't change.
  */
 export function SavedText({
   value,
@@ -24,19 +28,35 @@ export function SavedText({
   onSave: (text: string) => void
 }) {
   const [draft, setDraft] = useState(value)
+  // The text the current edit started from: a change is `draft !== base`.
+  const [base, setBase] = useState(value)
+  const [focused, setFocused] = useState(false)
   // Escape sets this so the blur that follows (the dialog closing) doesn't save.
   const dropped = useRef(false)
 
+  // Not being edited: follow the stored value.
+  if (!focused && value !== base) {
+    setBase(value)
+    setDraft(value)
+  }
+
   const save = () => {
+    if (draft === base) return
+    setBase(draft)
+    onSave(draft)
+  }
+  const blur = () => {
+    setFocused(false)
     if (dropped.current) {
       dropped.current = false
       return
     }
-    if (draft !== value) onSave(draft)
+    save()
   }
   const keys = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       dropped.current = true
+      setBase(value)
       setDraft(value)
     } else if (e.key === 'Enter' && !multiline) {
       e.preventDefault()
@@ -51,7 +71,8 @@ export function SavedText({
       placeholder={placeholder}
       disabled={disabled}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={save}
+      onFocus={() => setFocused(true)}
+      onBlur={blur}
       onKeyDown={keys}
     />
   ) : (
@@ -61,7 +82,8 @@ export function SavedText({
       placeholder={placeholder}
       disabled={disabled}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={save}
+      onFocus={() => setFocused(true)}
+      onBlur={blur}
       onKeyDown={keys}
     />
   )

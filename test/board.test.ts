@@ -1,6 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
+  applyChanges,
   archivedCards,
   archivedLists,
   cardsInList,
@@ -8,14 +9,16 @@ import {
   endOfLists,
   initials,
   isOverdue,
+  newestModified,
   positionAt,
   visibleLists,
   type Board,
+  type BoardChanges,
   type BoardData,
   type Card,
   type CardList,
 } from '../src/domain/board.js'
-import { CardId, ListId, MemberId } from '../src/domain/ids.js'
+import { BoardId, CardId, ListId, MemberId } from '../src/domain/ids.js'
 import { DIGITS, isValidKey } from '../src/domain/position.js'
 import { board, cardLists, cards, listIds } from './arbitraries.js'
 
@@ -302,5 +305,128 @@ describe('positionAt', () => {
   it('fails between two neighbours that share a key', () => {
     const tied = [{ position: 'V' }, { position: 'V' }]
     expect(positionAt(tied, 1).isLeft()).toBe(true)
+  })
+})
+
+describe('applyChanges', () => {
+  const at = (second: number) =>
+    new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString()
+  const changes = (c: Partial<Omit<BoardChanges, 'cursor'>>): BoardChanges => ({
+    board: null,
+    lists: [],
+    cards: [],
+    cursor: at(59),
+    ...c,
+  })
+  const base = data(
+    [{ ...list(1, '1'), modified: at(10) }],
+    [{ ...card(1, 1, '1'), modified: at(10) }]
+  )
+
+  it('replaces a list or card when the incoming one is newer or equal', () => {
+    const newer = { ...card(1, 1, '1'), title: 'newer', modified: at(11) }
+    const equal = { ...list(1, '1'), title: 'equal', modified: at(10) }
+    const next = applyChanges(base, changes({ lists: [equal], cards: [newer] }))
+    expect(next.lists).toEqual([equal])
+    expect(next.cards).toEqual([newer])
+  })
+
+  it('keeps the model’s copy when the incoming one is older', () => {
+    const older = { ...card(1, 1, '1'), title: 'older', modified: at(9) }
+    expect(applyChanges(base, changes({ cards: [older] })).cards).toEqual(
+      base.cards
+    )
+  })
+
+  it('adds lists and cards with unknown ids', () => {
+    const newList = { ...list(2, '2'), modified: at(12) }
+    const newCard = { ...card(5, 2, '1'), modified: at(12) }
+    const next = applyChanges(
+      base,
+      changes({ lists: [newList], cards: [newCard] })
+    )
+    expect(next.lists.map((l) => l.id)).toEqual([1, 2])
+    expect(next.cards.map((c) => c.id)).toEqual([1, 5])
+  })
+
+  it('replaces the board when newer or equal, and ignores an older one or another board', () => {
+    const renamed = { ...theBoard, title: 'Renamed' }
+    expect(applyChanges(base, changes({ board: renamed })).board).toEqual(
+      renamed
+    )
+    const older = { ...theBoard, title: 'Old', modified: at(-1) }
+    expect(applyChanges(base, changes({ board: older })).board).toEqual(
+      theBoard
+    )
+    const other = { ...renamed, id: BoardId(99), modified: at(30) }
+    expect(applyChanges(base, changes({ board: other })).board).toEqual(
+      theBoard
+    )
+  })
+
+  const boardAt = fc.integer({ min: 0, max: 1_000_000 }).map((ms): Board => ({
+    ...theBoard,
+    title: `B${ms}`,
+    modified: new Date(Date.UTC(2026, 0, 1) + ms).toISOString(),
+  }))
+  const someData = fc
+    .tuple(boardAt, cardLists, cards)
+    .map(([b, ls, cs]): BoardData => ({ board: b, lists: ls, cards: cs }))
+  const someChanges = fc
+    .tuple(fc.option(boardAt), cardLists, cards)
+    .map(([b, ls, cs]) => changes({ board: b, lists: ls, cards: cs }))
+
+  it('is idempotent', () => {
+    fc.assert(
+      fc.property(someData, someChanges, (d, c) => {
+        const once = applyChanges(d, c)
+        expect(applyChanges(once, c)).toEqual(once)
+      })
+    )
+  })
+
+  it('never goes back to an older version, and loses no id', () => {
+    const time = (x: { modified: string }) => Date.parse(x.modified)
+    fc.assert(
+      fc.property(someData, someChanges, (d, c) => {
+        const next = applyChanges(d, c)
+        expect(time(next.board)).toBeGreaterThanOrEqual(time(d.board))
+        for (const before of [...d.lists, ...c.lists]) {
+          const after = next.lists.find((l) => l.id === before.id)
+          expect(after).toBeDefined()
+          if (after !== undefined)
+            expect(time(after)).toBeGreaterThanOrEqual(time(before))
+        }
+        for (const before of [...d.cards, ...c.cards]) {
+          const after = next.cards.find((x) => x.id === before.id)
+          expect(after).toBeDefined()
+          if (after !== undefined)
+            expect(time(after)).toBeGreaterThanOrEqual(time(before))
+        }
+        expect(new Set(next.cards.map((x) => x.id)).size).toBe(
+          next.cards.length
+        )
+      })
+    )
+  })
+})
+
+describe('newestModified', () => {
+  const at = (second: number) =>
+    new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString()
+  const withTimes = (b: number, l: number, c: number): BoardData => ({
+    board: { ...theBoard, modified: at(b) },
+    lists: [{ ...list(1, '1'), modified: at(l) }],
+    cards: [{ ...card(1, 1, '1'), modified: at(c) }],
+  })
+
+  it('is the newest of the board, its lists and its cards', () => {
+    expect(newestModified(withTimes(9, 1, 2))).toBe(at(9))
+    expect(newestModified(withTimes(1, 9, 2))).toBe(at(9))
+    expect(newestModified(withTimes(1, 2, 9))).toBe(at(9))
+  })
+
+  it('is the board’s on an empty board', () => {
+    expect(newestModified(data([]))).toBe(theBoard.modified)
   })
 })

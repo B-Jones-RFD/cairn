@@ -24,24 +24,35 @@
  * now and turns the drop into one `CardEdited` or `ListEdited`, so a drop is
  * an ordinary optimistic edit. A drop that changes nothing sends nothing.
  *
+ * **Polling** brings in other people's changes while the tab is visible (see
+ * `subs.ts` for the timer). Each `PollTick` starts one poll, unless one is in
+ * flight or the screen is `busy`. The board list re-reads every board; a
+ * board asks `changesSince` its `cursor`, merges what comes back (newer or
+ * equal `modified` replaces) and lays the queued edits over it again, as a
+ * save does. A failed poll never shows the banner: it counts a failure, and
+ * enough of them in a row show a "retrying" note and slow the timer, until a
+ * poll succeeds. A board that is no longer found returns to the board list.
+ *
  * @module
  */
 
 import { Either } from '@b-jones-rfd/func-help'
 import {
   Cmd,
-  Sub,
   Task,
   assertNever,
   type Program,
   type Result,
 } from '@b-jones-rfd/tea-set'
 import {
+  applyChanges,
   cardsInList,
   endOfList,
+  newestModified,
   positionAt,
   visibleLists,
   type Board,
+  type BoardChanges,
   type BoardData,
   type Card,
   type CardList,
@@ -61,6 +72,7 @@ import {
   listBoards,
   loadSiteUsers,
   openBoard,
+  pollBoard,
   restoreBoard,
   saveEdit,
   start,
@@ -70,15 +82,31 @@ import {
 } from './effects.js'
 import type { AppEnv } from './env.js'
 import type { AppError } from './errors.js'
+import { subscriptions } from './subs.js'
 
 /** The dialog or panel open over a board, besides a card. */
 export type Panel = 'members' | 'archived'
 
+/** Where polling stands, on the board list and on a board. */
+export type Polling = {
+  /** Whether the tab is visible: polls run only then. */
+  readonly visible: boolean
+  /** Whether a poll is in flight. */
+  readonly polling: boolean
+  /** How many polls in a row have failed: 0 after a success. */
+  readonly failures: number
+}
+
 /** One board, open. */
-export type BoardScreen = {
+export type BoardScreen = Polling & {
   readonly screen: 'board'
   readonly user: Member
   readonly data: BoardData
+  /**
+   * Where the next poll's `changesSince` starts: the newest `modified` when the
+   * board was loaded, then each poll's returned cursor.
+   */
+  readonly cursor: string
   /** Today's local date (`YYYY-MM-DD`) when the board was loaded, for overdue marks. */
   readonly today: string
   /** The card whose dialog is open. */
@@ -97,15 +125,20 @@ export type BoardScreen = {
 
 /** Which screen is showing, and what it shows. `error` is the banner. */
 export type Model =
-  | { readonly screen: 'loading'; readonly error: AppError | null }
   | {
+      readonly screen: 'loading'
+      /** Whether the tab is visible, kept for the screen that follows. */
+      readonly visible: boolean
+      readonly error: AppError | null
+    }
+  | (Polling & {
       readonly screen: 'boards'
       readonly user: Member
       /** Every board, archived ones included. */
       readonly boards: readonly Board[]
       readonly busy: boolean
       readonly error: AppError | null
-    }
+    })
   | BoardScreen
 
 /** Everything that can happen. Requests come from the screens; the rest are effect results. */
@@ -195,6 +228,19 @@ export type Msg =
       readonly result: Result<AppError, Board>
     }
   | { readonly kind: 'ErrorDismissed' }
+  /** The tab was shown or hidden (also sent once at start). Shown again polls at once. */
+  | { readonly kind: 'VisibilityChanged'; readonly visible: boolean }
+  /** Time to poll for other people's changes. */
+  | { readonly kind: 'PollTick' }
+  | {
+      readonly kind: 'BoardPolled'
+      readonly boardId: BoardId
+      readonly result: Result<AppError, BoardChanges>
+    }
+  | {
+      readonly kind: 'BoardsPolled'
+      readonly result: Result<AppError, readonly Board[]>
+    }
   /** A failure the runtime caught outside an effect's own error handling. */
   | { readonly kind: 'Failed'; readonly error: AppError }
 
@@ -272,6 +318,34 @@ const stillOpen = (data: BoardData, card: CardId | null): CardId | null => {
     : null
 }
 
+/**
+ * The open card once `before` has become `after` by the user's own change:
+ * closed if that change hid it, otherwise left as it is, so a card someone
+ * else archived stays open until the user closes it.
+ */
+const keepOpen = (
+  before: BoardData,
+  after: BoardData,
+  card: CardId | null
+): CardId | null =>
+  stillOpen(before, card) !== null && stillOpen(after, card) === null
+    ? null
+    : card
+
+/** No poll in flight and no failures, seen from a tab that is `visible`. */
+const idle = (visible: boolean): Polling => ({
+  visible,
+  polling: false,
+  failures: 0,
+})
+
+/** Whether `error` says board `id` no longer exists. */
+const boardGone = (error: AppError, id: BoardId): boolean =>
+  error.kind === 'Store' &&
+  error.error.kind === 'not-found' &&
+  error.error.entity === 'board' &&
+  error.error.id === id
+
 /** Build the program over `env`. */
 export const appProgram = (env: AppEnv): AppProgram => {
   const loadBoards: Cmd<Msg> = Task.attempt(
@@ -304,12 +378,50 @@ export const appProgram = (env: AppEnv): AppProgram => {
       {
         ...model,
         data,
-        openCard: stillOpen(data, model.openCard),
+        openCard: keepOpen(model.data, data, model.openCard),
         saving: [...model.saving, edit],
         error: null,
       },
       model.saving.length === 0 ? send(edit) : none,
     ]
+  }
+
+  /** The board list, loading, as left from a board. */
+  const backToBoards = (
+    model: BoardScreen,
+    error: AppError | null
+  ): [Model, Cmd<Msg>] => [
+    {
+      screen: 'boards',
+      user: model.user,
+      boards: [],
+      busy: true,
+      error,
+      visible: model.visible,
+      polling: false,
+      failures: model.failures,
+    },
+    loadBoards,
+  ]
+
+  /** Start a poll for `model`'s screen. */
+  const poll = (model: Model): Cmd<Msg> => {
+    switch (model.screen) {
+      case 'loading':
+        return none
+      case 'boards':
+        return Task.attempt(
+          (result): Msg => ({ kind: 'BoardsPolled', result }),
+          listBoards(env)
+        )
+      case 'board': {
+        const boardId = model.data.board.id
+        return Task.attempt(
+          (result): Msg => ({ kind: 'BoardPolled', boardId, result }),
+          pollBoard(env, boardId, model.cursor)
+        )
+      }
+    }
   }
 
   /**
@@ -338,15 +450,22 @@ export const appProgram = (env: AppEnv): AppProgram => {
   }
 
   const init = (): [Model, Cmd<Msg>] => [
-    { screen: 'loading', error: null },
+    { screen: 'loading', visible: true, error: null },
     Task.attempt((result): Msg => ({ kind: 'Started', result }), start(env)),
   ]
 
-  /** The board screen for freshly loaded `data`. */
-  const boardScreen = (user: Member, data: BoardData): BoardScreen => ({
+  /** The board screen for freshly loaded `data`, opened from `from`. */
+  const boardScreen = (
+    from: Polling & { readonly user: Member },
+    data: BoardData
+  ): BoardScreen => ({
     screen: 'board',
-    user,
+    user: from.user,
     data,
+    cursor: newestModified(data),
+    visible: from.visible,
+    polling: false,
+    failures: from.failures,
     today: env.today(),
     openCard: null,
     panel: null,
@@ -361,7 +480,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
       case 'Started':
         if (model.screen !== 'loading') return [model, none]
         if (msg.result.kind === 'Err')
-          return [{ screen: 'loading', error: msg.result.error }, none]
+          return [{ ...model, error: msg.result.error }, none]
         return [
           {
             screen: 'boards',
@@ -369,6 +488,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
             boards: msg.result.value.boards,
             busy: false,
             error: null,
+            ...idle(model.visible),
           },
           none,
         ]
@@ -397,21 +517,12 @@ export const appProgram = (env: AppEnv): AppProgram => {
         if (model.screen !== 'boards') return [model, none]
         return msg.result.kind === 'Err'
           ? [{ ...model, busy: false, error: msg.result.error }, none]
-          : [boardScreen(model.user, msg.result.value), none]
+          : [boardScreen(model, msg.result.value), none]
 
       case 'BackRequested':
         if (model.screen !== 'board' || model.busy || model.saving.length > 0)
           return [model, none]
-        return [
-          {
-            screen: 'boards',
-            user: model.user,
-            boards: [],
-            busy: true,
-            error: null,
-          },
-          loadBoards,
-        ]
+        return backToBoards(model, null)
 
       case 'ListAdded':
         if (model.screen !== 'board' || model.busy) return [model, none]
@@ -430,7 +541,13 @@ export const appProgram = (env: AppEnv): AppProgram => {
         const list = msg.result.value
         if (list.boardId !== model.data.board.id)
           return [{ ...model, busy: false }, none]
-        const data = { ...model.data, lists: [...model.data.lists, list] }
+        // A poll may have brought it in already: merge, don't append.
+        const data = applyChanges(model.data, {
+          board: null,
+          lists: [list],
+          cards: [],
+          cursor: model.cursor,
+        })
         return [{ ...model, data, busy: false }, none]
       }
 
@@ -451,7 +568,13 @@ export const appProgram = (env: AppEnv): AppProgram => {
         const card = msg.result.value
         if (card.boardId !== model.data.board.id)
           return [{ ...model, busy: false }, none]
-        const data = { ...model.data, cards: [...model.data.cards, card] }
+        // A poll may have brought it in already: merge, don't append.
+        const data = applyChanges(model.data, {
+          board: null,
+          lists: [],
+          cards: [card],
+          cursor: model.cursor,
+        })
         return [{ ...model, data, busy: false }, none]
       }
 
@@ -559,7 +682,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
           {
             ...model,
             data,
-            openCard: stillOpen(data, model.openCard),
+            openCard: keepOpen(model.data, data, model.openCard),
             saving: rest,
           },
           next === undefined ? none : send(next),
@@ -577,8 +700,8 @@ export const appProgram = (env: AppEnv): AppProgram => {
           {
             ...model,
             data,
+            cursor: newestModified(data),
             today: env.today(),
-            openCard: stillOpen(data, model.openCard),
             busy: false,
           },
           none,
@@ -651,6 +774,9 @@ export const appProgram = (env: AppEnv): AppProgram => {
                 boards: msg.result.value,
                 busy: false,
                 error: null,
+                visible: model.visible,
+                polling: false,
+                failures: model.failures,
               },
               none,
             ]
@@ -690,17 +816,86 @@ export const appProgram = (env: AppEnv): AppProgram => {
       case 'ErrorDismissed':
         return [{ ...model, error: null }, none]
 
+      case 'VisibilityChanged': {
+        const seen: Model = { ...model, visible: msg.visible }
+        return msg.visible && !model.visible
+          ? update({ kind: 'PollTick' }, seen)
+          : [seen, none]
+      }
+
+      case 'PollTick':
+        if (
+          model.screen === 'loading' ||
+          !model.visible ||
+          model.polling ||
+          model.busy
+        )
+          return [model, none]
+        return [{ ...model, polling: true }, poll(model)]
+
+      case 'BoardsPolled': {
+        if (model.screen !== 'boards' || !model.polling) return [model, none]
+        if (msg.result.kind === 'Err')
+          return [
+            { ...model, polling: false, failures: model.failures + 1 },
+            none,
+          ]
+        // While busy, the load, create or restore under way sets the boards.
+        return [
+          {
+            ...model,
+            boards: model.busy ? model.boards : msg.result.value,
+            polling: false,
+            failures: 0,
+          },
+          none,
+        ]
+      }
+
+      case 'BoardPolled': {
+        if (
+          model.screen !== 'board' ||
+          !model.polling ||
+          msg.boardId !== model.data.board.id
+        )
+          return [model, none]
+        if (msg.result.kind === 'Err')
+          return boardGone(msg.result.error, msg.boardId)
+            ? backToBoards({ ...model, failures: 0 }, msg.result.error)
+            : [{ ...model, polling: false, failures: model.failures + 1 }, none]
+        const changes = msg.result.value
+        // Queued edits go back over the store's versions, as after a save.
+        const data = model.saving.reduce(
+          applyEdit,
+          applyChanges(model.data, changes)
+        )
+        return [
+          {
+            ...model,
+            data,
+            cursor: changes.cursor,
+            polling: false,
+            failures: 0,
+          },
+          none,
+        ]
+      }
+
       case 'Failed':
         return model.screen === 'loading'
           ? [{ ...model, error: msg.error }, none]
-          : [{ ...model, busy: false, error: msg.error }, none]
+          : [{ ...model, busy: false, polling: false, error: msg.error }, none]
 
       default:
         return assertNever(msg)
     }
   }
 
-  return { init, update, subscriptions: () => Sub.none }
+  return {
+    init,
+    update,
+    subscriptions: (model) => subscriptions(env.page, model),
+  }
 }
 
 /** `index` as a whole number from 0 to `max`. */
