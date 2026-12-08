@@ -69,6 +69,9 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 
 ## Conventions
 
+- pnpm for development, but the repo must also work with npm (the deployment machine has only npm).
+  Only `pnpm-lock.yaml` is committed, so every dependency in `package.json` is an exact version, no `^`
+  or `~`. Scripts stay plain `node`/`vite`/`vitest` commands with nothing pnpm-specific.
 - Prettier formats everything (`.prettierrc`): no semicolons, single quotes, 2 spaces, ES5 trailing
   commas. Write code in that style; don't hand-format against it.
 - TypeScript, ESM, strict with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`. Imports use

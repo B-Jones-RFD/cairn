@@ -1,8 +1,9 @@
 /**
- * Upload a build to the SharePoint site's Site Assets library:
+ * Upload a build to the SharePoint site's Site Assets library (with pnpm or
+ * npm: `pnpm deploy:sp app` and `npm run deploy:sp app` are the same):
  *
- * - `pnpm deploy:sp app` uploads `dist/app` to `SiteAssets/cairn`.
- * - `pnpm deploy:sp setup` uploads `dist/setup` to `SiteAssets/cairn-setup`.
+ * - `deploy:sp app` uploads `dist/app` to `SiteAssets/cairn`.
+ * - `deploy:sp setup` uploads `dist/setup` to `SiteAssets/cairn-setup`.
  *
  * Each folder the build has is created if missing. Assets go up first and
  * `index.html` last, as `index.aspx`; then remote files the build no longer
@@ -105,11 +106,14 @@ const remoteFiles = async (
 
 const main = async (): Promise<void> => {
   const name = process.argv[2]
-  if (!isTarget(name)) return die('usage: pnpm deploy:sp app|setup')
+  if (!isTarget(name))
+    return die(
+      'usage: deploy:sp app|setup (pnpm deploy:sp … or npm run deploy:sp …)'
+    )
   const target = TARGETS[name]
   if (!existsSync(target.build))
     return die(
-      `${target.build} doesn't exist; run pnpm build${name === 'setup' ? ':setup' : ''} first`
+      `${target.build} doesn't exist; run the build${name === 'setup' ? ':setup' : ''} script first`
     )
 
   const site = required('SP_SITE')

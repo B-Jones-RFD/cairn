@@ -42,6 +42,11 @@ pnpm typecheck
 pnpm format
 ```
 
+npm works too: `npm install`, then `npm run <script>` for each (`npm run build:setup`,
+`npm run deploy:sp setup`, …). Development uses pnpm, so only `pnpm-lock.yaml` is committed; every
+dependency in `package.json` is pinned to an exact version, so npm installs the same direct
+dependencies. When you change a dependency, keep it exact (no `^` or `~`).
+
 ## Setting up a site
 
 cairn keeps its boards in three lists, `CairnBoards`, `CairnLists` and `CairnCards`. The setup page
@@ -49,12 +54,13 @@ creates them.
 
 1. Copy `.env.example` to `.env` and fill in the site and an account that can write to its Site Assets
    library. Node 22.18 or later.
-2. `pnpm build:setup && pnpm deploy:sp setup`. The script prints the page's URL:
+2. `pnpm build:setup && pnpm deploy:sp setup` (with npm: `npm run build:setup && npm run deploy:sp setup`).
+   The script prints the page's URL:
    `<site>/SiteAssets/cairn-setup/index.aspx`.
 3. Open it as someone who can manage lists on the site. It shows which lists and fields exist.
    **Create missing** creates whatever isn't there; it never changes a field that exists with the wrong
    type (the page reports it, and fixing it is manual).
-4. `pnpm build && pnpm deploy:sp app` puts the app at `<site>/SiteAssets/cairn/index.aspx`.
+4. `pnpm build && pnpm deploy:sp app` (with npm: `npm run build && npm run deploy:sp app`) puts the app at `<site>/SiteAssets/cairn/index.aspx`.
 
 **Delete lists** sends the three lists, with everything in them, to the site's recycle bin. It asks for
 the site's title first.
