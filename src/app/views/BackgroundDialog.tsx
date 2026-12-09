@@ -1,6 +1,6 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
 import { cn } from 'cn'
-import { CheckIcon, ExternalLinkIcon } from 'lucide-react'
+import { CheckIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { COLORS } from '@/app/backgrounds'
@@ -25,8 +25,8 @@ import type { Board } from '@/domain/board'
 /**
  * Picking the board's background: one of the site library's images, one of
  * the preset colours, or none. A pick applies at once and the dialog stays
- * open. Images are added in SharePoint, through the link here; they show up
- * the next time this opens. Works on an archived board too. The note that the
+ * open. Images are added in SharePoint's own library; they show up the next
+ * time this opens. Works on an archived board too. The note that the
  * board's image was removed shows only once the library has been read, so a
  * failed read never claims it.
  */
@@ -34,7 +34,6 @@ export function BackgroundDialog({
   board,
   images,
   loadingImages,
-  libraryUrl,
   busy,
   dispatch,
 }: {
@@ -43,8 +42,6 @@ export function BackgroundDialog({
   images: readonly BackgroundImage[] | null
   /** Whether the images are being read. */
   loadingImages: boolean
-  /** The library's page in SharePoint, where images are added. */
-  libraryUrl: string
   busy: boolean
   dispatch: Dispatch<Msg>
 }) {
@@ -101,19 +98,6 @@ export function BackgroundDialog({
               ))}
             </ul>
           )}
-          <a
-            className='inline-flex items-center gap-1 self-start underline'
-            href={libraryUrl}
-            target='_blank'
-            rel='noreferrer'
-          >
-            Add images in SharePoint
-            <ExternalLinkIcon className='size-3.5' aria-hidden />
-          </a>
-          <p className='text-xs text-muted-foreground'>
-            JPG or PNG. New images appear when you reopen this. Replacing a file
-            clears its title.
-          </p>
         </section>
 
         <section className='flex flex-col gap-2'>

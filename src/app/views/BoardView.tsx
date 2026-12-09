@@ -67,12 +67,9 @@ import {
  */
 export function BoardView({
   model,
-  libraryUrl,
   dispatch,
 }: {
   model: BoardScreen
-  /** The backgrounds library's page, for the background dialog's link. */
-  libraryUrl: string
   dispatch: Dispatch<Msg>
 }) {
   const { data, busy, today } = model
@@ -248,7 +245,6 @@ export function BoardView({
           board={board}
           images={model.images}
           loadingImages={model.loadingImages}
-          libraryUrl={libraryUrl}
           busy={busy}
           dispatch={dispatch}
         />

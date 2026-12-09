@@ -191,7 +191,13 @@ export type BoardStore = {
    * by id. People add them in SharePoint, not through the store.
    */
   readonly backgrounds: () => StoreResult<readonly BackgroundImage[]>
-  /** The address of the backgrounds library's page, where people add images. */
+  /**
+   * The address of the backgrounds library's page, where people add images.
+   *
+   * @TODO: Nothing in the app calls this since the Background dialog's
+   * "Add images in SharePoint" link was removed (2026-12-09). Kept for a
+   * later way into the library; remove it if none comes.
+   */
   readonly backgroundsLibraryUrl: () => string
   /**
    * Everything on board `boardId` modified after `cursor` (an ISO timestamp,

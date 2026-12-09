@@ -24,14 +24,11 @@ export function App({
   model,
   dispatch,
   theme,
-  libraryUrl,
 }: {
   model: Model
   dispatch: Dispatch<Msg>
   /** The theme, for the board list's theme button. */
   theme: BrowserTheme
-  /** The backgrounds library's page in SharePoint, for the background dialog. */
-  libraryUrl: string
 }) {
   return (
     <main className='flex h-screen flex-col p-6'>
@@ -57,11 +54,7 @@ export function App({
             {model.screen === 'mine' ? (
               <MyCards model={model} dispatch={dispatch} />
             ) : (
-              <BoardView
-                model={model}
-                libraryUrl={libraryUrl}
-                dispatch={dispatch}
-              />
+              <BoardView model={model} dispatch={dispatch} />
             )}
           </Suspense>
         </ChunkBoundary>

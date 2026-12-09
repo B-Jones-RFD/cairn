@@ -85,8 +85,8 @@ bin. It asks for the site's title first.
 ### Board backgrounds
 
 Anyone who can edit on the site adds images in SharePoint: upload a JPG or PNG to the **CairnBackgrounds**
-library and give it a Title. It shows up in a board's **Background** dialog the next time that opens (the
-dialog links to the library), with no deploy. Other file types are ignored. Replacing a file clears its
+library and give it a Title. It shows up in a board's **Background** dialog the next time that opens, with
+no deploy. Other file types are ignored. Replacing a file clears its
 Title, so set it again; until then the file name is shown. Set **Archived** on an image to retire it: boards
 using it go back to no background. Keep images reasonably small: every viewer downloads the full image, and
 the dialog marks any over 1 MB.

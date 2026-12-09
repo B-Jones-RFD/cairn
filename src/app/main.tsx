@@ -48,7 +48,6 @@ const fail = (text: string) =>
   )
 
 const run = (env: AppEnv) => {
-  const libraryUrl = env.store.backgroundsLibraryUrl()
   let running: Running<Msg> | null = null
   running = element({
     program: {
@@ -57,12 +56,7 @@ const run = (env: AppEnv) => {
         document.title = pageTitle(model)
         root.render(
           <StrictMode>
-            <App
-              model={model}
-              dispatch={dispatch}
-              theme={theme}
-              libraryUrl={libraryUrl}
-            />
+            <App model={model} dispatch={dispatch} theme={theme} />
           </StrictMode>
         )
       },
