@@ -22,7 +22,7 @@ import {
   type Background,
   type BackgroundImage,
 } from '@/domain/background'
-import type { Board, Member } from '@/domain/board'
+import { firstLast, type Board, type Member } from '@/domain/board'
 
 /**
  * The unarchived boards, a **My cards** button with how many of your cards
@@ -64,7 +64,7 @@ export function BoardList({
         </div>
         {/* Centred with each other; the name gives this group its baseline. */}
         <div className='flex items-center gap-1'>
-          <p className='text-sm text-muted-foreground'>{user.name}</p>
+          <p className='text-sm text-muted-foreground'>{firstLast(user)}</p>
           <ThemeToggle theme={theme} />
         </div>
       </header>

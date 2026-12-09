@@ -15,6 +15,7 @@ import {
   cardsInList,
   endOfList,
   endOfLists,
+  firstLast,
   initials,
   isOverdue,
   newestModified,
@@ -477,6 +478,61 @@ describe('initials', () => {
         expect(Array.from(initials(named(name))).length).toBeLessThanOrEqual(2)
       })
     )
+  })
+
+  /** `initials` as it was before it shared `nameParts`, to check it hasn't changed. */
+  const oldInitials = (member: { name: string; email: string }): string => {
+    const [last = '', first = ''] = member.name.includes(',')
+      ? member.name.split(',', 2)
+      : ['', member.name]
+    const words = `${first} ${last}`.trim().split(/\s+/).filter(Boolean)
+    const letter = (word: string | undefined): string =>
+      Array.from(Array.from(word ?? '')[0]?.toUpperCase() ?? '')[0] ?? ''
+    if (words.length === 0) return letter(member.email)
+    return words.length === 1
+      ? letter(words[0])
+      : letter(words[0]) + letter(words[words.length - 1])
+  }
+
+  it('gives the same letters as before it shared nameParts', () => {
+    const name = fc.oneof(
+      fc.string(),
+      fc.string({ unit: fc.constantFrom('a', 'B', ',', ' ', '\t', 'ß') })
+    )
+    fc.assert(
+      fc.property(name, (n) => {
+        expect(initials(named(n))).toBe(oldInitials(named(n)))
+      })
+    )
+    expect(initials(named('Lee,,John'))).toBe('L')
+    expect(initials(named('Smith, Jr., John'))).toBe('JS')
+  })
+})
+
+describe('firstLast', () => {
+  const named = (name: string) => ({
+    userId: 1,
+    email: MemberId('dee@example.com'),
+    name,
+  })
+
+  it('shows "Last, First" as "First Last"', () => {
+    expect(firstLast(named('Ito, Dee'))).toBe('Dee Ito')
+    expect(firstLast(named('Herndon, Chris A.'))).toBe('Chris A. Herndon')
+    expect(firstLast(named('  Lee ,  Ann '))).toBe('Ann Lee')
+  })
+
+  it('shows a name with no comma as it is', () => {
+    expect(firstLast(named('Ann Lee'))).toBe('Ann Lee')
+  })
+
+  it('splits on the first comma only', () => {
+    expect(firstLast(named('Smith, Jr., John'))).toBe('Jr., John Smith')
+  })
+
+  it('keeps a lone last name, and falls back to the email for a blank name', () => {
+    expect(firstLast(named('Lee,'))).toBe('Lee')
+    expect(firstLast(named(''))).toBe('dee@example.com')
   })
 })
 

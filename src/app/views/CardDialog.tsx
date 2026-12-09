@@ -16,6 +16,7 @@ import type { Msg } from '@/app/program'
 import { DueLabel } from '@/app/views/DueDate'
 import { SavedText } from '@/app/views/SavedText'
 import {
+  firstLast,
   visibleLists,
   type BoardData,
   type Card,
@@ -123,7 +124,7 @@ export function CardDialog({
                       disabled={busy}
                       onChange={() => toggle(person)}
                     />
-                    {person.name}
+                    {firstLast(person)}
                     <span className='text-xs text-muted-foreground'>
                       {person.email}
                     </span>

@@ -12,20 +12,16 @@ import {
 import { Input } from '@/app/components/ui/input'
 import type { Msg } from '@/app/program'
 import { Initials } from '@/app/views/Initials'
-import { assignedCount, type BoardData, type Member } from '@/domain/board'
+import { matches } from '@/app/views/format'
+import {
+  assignedCount,
+  firstLast,
+  type BoardData,
+  type Member,
+} from '@/domain/board'
 
 /** The most search results shown at once. */
 const SHOWN = 20
-
-/** Whether `person`'s name or email contains `query`, ignoring case. */
-const matches = (person: Member, query: string): boolean => {
-  const q = query.trim().toLowerCase()
-  return (
-    q === '' ||
-    person.name.toLowerCase().includes(q) ||
-    person.email.includes(q)
-  )
-}
 
 /** "1 card" or "3 cards". */
 const cardCount = (n: number): string => (n === 1 ? '1 card' : `${n} cards`)
@@ -88,7 +84,7 @@ export function MembersDialog({
                 className='flex flex-col gap-2 rounded-md border p-2'
               >
                 <span>
-                  Removing {m.name} will unassign them from{' '}
+                  Removing {firstLast(m)} will unassign them from{' '}
                   {cardCount(assignedCount(data, m))}.
                 </span>
                 <span className='flex justify-end gap-2'>
@@ -113,7 +109,7 @@ export function MembersDialog({
               <li key={m.userId} className='flex items-center gap-2'>
                 <Initials member={m} />
                 <span className='min-w-0 flex-1 truncate'>
-                  {m.name}{' '}
+                  {firstLast(m)}{' '}
                   <span className='text-xs text-muted-foreground'>
                     {m.email}
                   </span>

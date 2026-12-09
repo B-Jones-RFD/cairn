@@ -459,16 +459,43 @@ export const assignedCount = (data: BoardData, member: Member): number =>
     .length
 
 /**
+ * A SharePoint display name split into first and last name. This farm often
+ * gives names as "Last, First": the part before the **first** comma is the
+ * last name, everything after it the first name (with any middle name or
+ * later commas: "Smith, Jr., John" gives first "Jr., John"). Both parts are
+ * trimmed. A name with no comma is all `first`, with `last` empty.
+ */
+export const nameParts = (name: string): { first: string; last: string } => {
+  const comma = name.indexOf(',')
+  return comma === -1
+    ? { first: name.trim(), last: '' }
+    : { first: name.slice(comma + 1).trim(), last: name.slice(0, comma).trim() }
+}
+
+/**
+ * A member's name for people to read, as "First Last" ("Ito, Dee" → "Dee
+ * Ito"; see {@link nameParts}). A name with no comma shows as it is; a blank
+ * one falls back to the email. Display only: `Member.name` keeps SharePoint's
+ * form, which the people search shows and sorts by.
+ */
+export const firstLast = (member: Member): string => {
+  const { first, last } = nameParts(member.name)
+  return `${first} ${last}`.trim() || member.name.trim() || member.email
+}
+
+/**
  * Up to two capital letters for a member's avatar, from `name`: the first
  * letters of the first and last words ("Ann Lee" → "AL"), with a
  * "Last, First" name read as "First Last" ("Herndon, Chris" → "CH"). A single
  * word gives its first letter; a blank name gives the email's first letter.
+ * Only the first name up to a second comma counts ("Lee,,John" → "L").
  */
 export const initials = (member: Member): string => {
-  const [last = '', first = ''] = member.name.includes(',')
-    ? member.name.split(',', 2)
-    : ['', member.name]
-  const words = `${first} ${last}`.trim().split(/\s+/).filter(Boolean)
+  const { first, last } = nameParts(member.name)
+  const words = `${first.split(',', 1)[0] ?? ''} ${last}`
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
   // One code point, even where uppercasing makes two ('ß' → 'SS').
   const letter = (word: string | undefined): string =>
     Array.from(Array.from(word ?? '')[0]?.toUpperCase() ?? '')[0] ?? ''
