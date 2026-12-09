@@ -1,8 +1,8 @@
 /**
- * The cairn mark: three stacked rounded bars, widest at the bottom, in a
- * 100-unit box, as data. The one source for the artwork: `markSvg` renders the
- * icon files' SVGs from it and the app's `CairnMark` component draws the same
- * bars, and a test checks `public/favicon.svg` against `markSvg('favicon')`.
+ * The cairn mark: three stacked rounded bars, widest at the bottom and sharing
+ * a right edge, in a 100-unit box, as data. The one source for the artwork:
+ * `markSvg` renders the icon files' SVGs from it and the app's `CairnMark`
+ * component draws the same bars, and a test checks `public/favicon.svg` against `markSvg('favicon')`.
  *
  * The bars have no tile of their own: blue-600 on light, blue-400 on dark. The
  * home-screen icons put them, white and scaled down, on a blue-600 tile,
@@ -55,8 +55,8 @@ export const MARK: Mark = {
   size: 100,
   bars: [
     { x: 10, y: 66, width: 80, height: 20, rx: 10 },
-    { x: 20, y: 41, width: 58, height: 20, rx: 10 },
-    { x: 32, y: 16, width: 36, height: 20, rx: 10 },
+    { x: 32, y: 41, width: 58, height: 20, rx: 10 },
+    { x: 54, y: 16, width: 36, height: 20, rx: 10 },
   ],
   light: '#155dfc',
   dark: '#51a2ff',
