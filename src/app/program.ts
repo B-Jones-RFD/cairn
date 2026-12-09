@@ -208,6 +208,27 @@ export type Model =
   | MineScreen
   | BoardScreen
 
+/**
+ * The browser tab's title for `model`: the page's name, with no "cairn"
+ * suffix (the favicon tells cairn's tabs apart). "cairn" while the app
+ * starts, "Boards" on the board list, "My cards", and the board's title on a
+ * board, which follows renames, yours or a poll's. Opening a board keeps the
+ * screen it was opened from (and so its title) until the board has loaded.
+ * `main.tsx` sets it before each render.
+ */
+export const pageTitle = (model: Model): string => {
+  switch (model.screen) {
+    case 'loading':
+      return 'cairn'
+    case 'boards':
+      return 'Boards'
+    case 'mine':
+      return 'My cards'
+    case 'board':
+      return model.data.board.title
+  }
+}
+
 /** Everything that can happen. Requests come from the screens; the rest are effect results. */
 export type Msg =
   | { readonly kind: 'Started'; readonly result: Result<AppError, Start> }

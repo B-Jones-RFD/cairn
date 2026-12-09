@@ -11,7 +11,8 @@ import { vendorGroups } from './vendor-chunks.js'
 export default defineConfig({
   root: fileURLToPath(new URL('./setup', import.meta.url)),
   base: './',
-  publicDir: false,
+  // `setup/public/`: the setup page's own copies of the favicon files.
+  publicDir: 'public',
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

@@ -61,12 +61,17 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
 - `src/sharepoint` – `schema.ts` (the three lists and their fields, in one place), `client.ts` (the
   same-origin REST client, shared by the setup page and `SharePointStore`) and `setup.ts` (check,
   create, recycle; imported only by the setup page, never by the app).
+- `src/brand` – `mark.ts`: the cairn mark's shapes as data and `markSvg`, the one source for the icon
+  artwork. `public/favicon.svg` must equal `markSvg('favicon')` (a test checks it).
 - `src/dev` – sample data for `pnpm dev`.
 - `src/app` – the tea-set program (`program.ts`), its subscriptions (`subs.ts`: visibility and the poll timer), its effects over an injected `AppEnv` (the store),
-  React views and the entry `main.tsx`. `main.tsx` picks the store: `MemoryStore` and the seed when
+  React views and the entry `main.tsx`, which sets the tab title from `pageTitle(model)` before each render. `main.tsx` picks the store: `MemoryStore` and the seed when
   `import.meta.env.DEV` (imported dynamically, so a production build carries neither), otherwise
   `discoverWeb` → `createClient` → `openSharePointStore`, with a not-set-up screen linking to
   `../cairn-setup/index.aspx` when the lists are missing. Shared UI components live in `src/app/components/ui`.
+- `public/` – the app's static icon files (favicon SVG and ICO, PNG icons) and `manifest.json`, copied
+  into `dist/app` as-is with fixed names. `setup/public/` holds the setup page's copies of the two favicons;
+  a test keeps them identical to the app's.
 - `src/setup` – the setup page: its tea-set program over an injected `SetupEnv`, effects, views and
   `main.tsx`. Its HTML entry is `setup/index.html`; it builds with `vite.setup.config.ts`.
 - `src/app` and `src/setup` are type-checked by `tsconfig.app.json` (Bundler resolution, DOM, `@/*`

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import type { AppEnv } from '../../src/app/env.js'
 import {
   appProgram,
+  pageTitle,
   type AppProgram,
   type Model,
   type Msg,
@@ -1521,5 +1522,55 @@ describe('the board list’s due count', () => {
     await card(beta.id, todo.id, 'New', 'n', TODAY)
     await send(a, { kind: 'BackRequested' })
     expect(screen(a, 'boards').due).toBe(4)
+  })
+})
+
+describe('pageTitle', () => {
+  it('is "cairn" while starting, and "Boards" on the board list', async () => {
+    const a = app()
+    const [loading] = a.program.init()
+    expect(pageTitle(loading)).toBe('cairn')
+    await launch(a)
+    expect(pageTitle(a.model)).toBe('Boards')
+  })
+
+  it('stays on the screen’s name while a board opens, then is the board’s title', async () => {
+    const store = fresh()
+    const board = (await store.createBoard({ title: 'Plans' }).run()).getOrElse(
+      () => {
+        throw new Error('no board')
+      }
+    )
+    const a = await launch(app(store))
+    const [opening] = a.program.update(
+      { kind: 'OpenRequested', boardId: board.id },
+      a.model
+    )
+    expect(pageTitle(opening)).toBe('Boards')
+    await send(a, { kind: 'OpenRequested', boardId: board.id })
+    expect(pageTitle(a.model)).toBe('Plans')
+  })
+
+  it('follows a rename, yours at once and someone else’s on the next poll', async () => {
+    const a = await launch()
+    await send(a, { kind: 'CreateRequested', title: 'Plans' })
+    const [edited] = a.program.update(
+      { kind: 'BoardEdited', patch: { title: 'Launch' } },
+      a.model
+    )
+    expect(pageTitle(edited)).toBe('Launch')
+    await send(a, { kind: 'BoardEdited', patch: { title: 'Launch' } })
+    expect(pageTitle(a.model)).toBe('Launch')
+
+    const id = screen(a, 'board').data.board.id
+    await a.store.updateBoard(id, { title: 'Theirs' }).run()
+    await send(a, { kind: 'PollTick' })
+    expect(pageTitle(a.model)).toBe('Theirs')
+  })
+
+  it('is "My cards" on My cards', async () => {
+    const a = await launch()
+    await send(a, { kind: 'MyCardsOpened' })
+    expect(pageTitle(a.model)).toBe('My cards')
   })
 })

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { useState } from 'react'
 
+import { CairnMark } from '@/app/components/CairnMark'
 import { Button } from '@/app/components/ui/button'
 import {
   DropdownMenu,
@@ -97,6 +98,7 @@ export function BoardView({
         </Button>
         <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
           <div className='flex max-w-full items-center gap-2'>
+            <CairnMark className='size-6' />
             <InlineText
               value={board.title}
               label='Board title'

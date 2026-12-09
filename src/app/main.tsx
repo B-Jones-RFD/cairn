@@ -18,7 +18,7 @@ import { createRoot } from 'react-dom/client'
 
 import { localDate, type AppEnv } from '@/app/env'
 import { describeError } from '@/app/errors'
-import { appProgram, type Msg } from '@/app/program'
+import { appProgram, pageTitle, type Msg } from '@/app/program'
 import { browserPage } from '@/app/subs'
 import { App } from '@/app/views/App'
 import { NotSetUp } from '@/app/views/NotSetUp'
@@ -45,12 +45,14 @@ const run = (env: AppEnv) => {
   running = element({
     program: {
       ...appProgram(env),
-      view: (model, dispatch) =>
+      view: (model, dispatch) => {
+        document.title = pageTitle(model)
         root.render(
           <StrictMode>
             <App model={model} dispatch={dispatch} />
           </StrictMode>
-        ),
+        )
+      },
     },
     // Effects report their own failures as messages; this catches bugs. Only
     // async steps are reported back into the program, so a failing update or
@@ -81,6 +83,17 @@ const startDev = async (
     () => run({ store, today, page })
   )
 
+/** The not-set-up screen, for a site whose cairn lists are `missing`. */
+const showNotSetUp = (missing: readonly string[]) => {
+  document.title = 'cairn isn’t set up'
+  root.render(
+    <NotSetUp
+      missing={missing}
+      setupHref={`../cairn-setup/index.aspx${window.location.search}`}
+    />
+  )
+}
+
 // `fetch` must be called with `window` as `this`, so pass a wrapper, not the method.
 const browserFetch: typeof fetch = (input, init) => window.fetch(input, init)
 
@@ -100,12 +113,7 @@ const startSharePoint = async () => {
       ;(await openSharePointStore(client).run()).fold(
         (error) =>
           error.kind === 'not-set-up'
-            ? root.render(
-                <NotSetUp
-                  missing={error.missing}
-                  setupHref={`../cairn-setup/index.aspx${window.location.search}`}
-                />
-              )
+            ? showNotSetUp(error.missing)
             : fail(error.message),
         (store) => run({ store, today, page })
       )

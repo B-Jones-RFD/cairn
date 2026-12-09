@@ -1,6 +1,7 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
 import { ArrowLeftIcon } from 'lucide-react'
 
+import { CairnMark } from '@/app/components/CairnMark'
 import { Button } from '@/app/components/ui/button'
 import type { MineScreen, Msg } from '@/app/program'
 import { DueDate } from '@/app/views/DueDate'
@@ -41,6 +42,7 @@ export function MyCards({
         >
           <ArrowLeftIcon />
         </Button>
+        <CairnMark className='size-7' />
         <h1 className='text-2xl font-semibold'>My cards</h1>
       </header>
 

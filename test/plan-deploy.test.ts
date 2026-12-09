@@ -17,6 +17,26 @@ describe('planDeploy', () => {
     expect(plan.deletes).toEqual([])
   })
 
+  it('uploads root-level files, such as the icons and the manifest, before the page', () => {
+    const plan = planDeploy(
+      [
+        'index.html',
+        'manifest.json',
+        'assets/index-a.js',
+        'favicon.svg',
+        'favicon.ico',
+      ],
+      []
+    )
+    expect(plan.uploads.map((u) => u.remote)).toEqual([
+      'assets/index-a.js',
+      'favicon.ico',
+      'favicon.svg',
+      'manifest.json',
+      'index.aspx',
+    ])
+  })
+
   it('deletes only remote files the build no longer has', () => {
     const plan = planDeploy(
       ['index.html', 'assets/index-new.js'],

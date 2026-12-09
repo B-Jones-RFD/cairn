@@ -2,6 +2,7 @@ import type { Dispatch } from '@b-jones-rfd/tea-set'
 import { ChevronDownIcon, ChevronRightIcon, ListChecksIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { CairnMark } from '@/app/components/CairnMark'
 import { Button } from '@/app/components/ui/button'
 import {
   Card,
@@ -40,7 +41,11 @@ export function BoardList({
   return (
     <div className='mx-auto flex w-full max-w-2xl flex-col gap-6'>
       <header className='flex items-baseline justify-between'>
-        <h1 className='text-2xl font-semibold'>Boards</h1>
+        {/* Baseline-aligned through the heading, so the user line stays on its baseline. */}
+        <div className='flex items-baseline gap-2'>
+          <CairnMark className='size-7 self-center' />
+          <h1 className='text-2xl font-semibold'>Boards</h1>
+        </div>
         <p className='text-sm text-muted-foreground'>
           {user.name} · {user.email}
         </p>

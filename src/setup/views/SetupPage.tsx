@@ -1,5 +1,6 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
 
+import { CairnMark } from '@/app/components/CairnMark'
 import { Button } from '@/app/components/ui/button'
 import { describeStep } from '@/sharepoint/setup'
 import { canCreate, canDelete, type Model, type Msg } from '@/setup/program'
@@ -19,7 +20,10 @@ export function SetupPage({
   return (
     <main className='mx-auto flex w-full max-w-3xl flex-col gap-6 p-6'>
       <header className='flex flex-col gap-1'>
-        <h1 className='text-2xl font-semibold'>cairn setup</h1>
+        <div className='flex items-center gap-2'>
+          <CairnMark className='size-7' />
+          <h1 className='text-2xl font-semibold'>cairn setup</h1>
+        </div>
         {model.web === null ? null : (
           <p className='text-sm text-muted-foreground'>
             {model.web.title} · {model.web.url}
