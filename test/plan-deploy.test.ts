@@ -25,6 +25,43 @@ describe('planDeploy', () => {
     expect(plan.deletes).toEqual(['assets/index-old.js', 'index.html'])
   })
 
+  it('uploads several chunks before the page and deletes only stale ones', () => {
+    const plan = planDeploy(
+      [
+        'index.html',
+        'assets/index-a2.js',
+        'assets/react-r1.js',
+        'assets/base-ui-b1.js',
+        'assets/dnd-kit-d1.js',
+        'assets/BoardView-v2.js',
+        'assets/index-c2.css',
+      ],
+      [
+        'index.aspx',
+        'assets/index-a1.js',
+        'assets/react-r1.js',
+        'assets/base-ui-b1.js',
+        'assets/dnd-kit-d1.js',
+        'assets/BoardView-v1.js',
+        'assets/index-c1.css',
+      ]
+    )
+    expect(plan.uploads.map((u) => u.remote)).toEqual([
+      'assets/BoardView-v2.js',
+      'assets/base-ui-b1.js',
+      'assets/dnd-kit-d1.js',
+      'assets/index-a2.js',
+      'assets/index-c2.css',
+      'assets/react-r1.js',
+      'index.aspx',
+    ])
+    expect(plan.deletes).toEqual([
+      'assets/BoardView-v1.js',
+      'assets/index-a1.js',
+      'assets/index-c1.css',
+    ])
+  })
+
   it('treats paths differing only in case as the same file', () => {
     const plan = planDeploy(['index.html'], ['Index.aspx'])
     expect(plan.deletes).toEqual([])

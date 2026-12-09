@@ -16,7 +16,8 @@
     "test",
     "scripts",
     "vite.config.ts",
-    "vite.setup.config.ts"
+    "vite.setup.config.ts",
+    "vendor-chunks.ts"
   ],
   "exclude": ["node_modules", "src/app", "src/setup"]
 }
