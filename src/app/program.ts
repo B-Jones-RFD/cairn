@@ -61,7 +61,8 @@
  * **Background images** (the site's library) are read quietly, outside the
  * polls: when the app starts, on entering the board list and when the
  * background dialog opens, one read at a time. Every screen keeps them
- * (`images`). A failed read changes nothing else: no banner, no failure
+ * (`images`, `null` until a read first succeeds, so "no images" and "not
+ * known yet" stay apart). A failed read changes nothing else: no banner, no failure
  * counted; boards just show no image until a read succeeds. Picking a
  * background is an ordinary board edit; picking the one the board has sends
  * nothing.
@@ -129,8 +130,12 @@ export type Panel = 'members' | 'archived' | 'background'
 
 /** The site's background images, which every screen keeps. */
 export type Backgrounds = {
-  /** The images, as last read: `[]` until the first read succeeds. */
-  readonly images: readonly BackgroundImage[]
+  /**
+   * The images, as last read, or `null` until a read first succeeds (not
+   * known yet, as against an empty library). A failed read leaves them as
+   * they were.
+   */
+  readonly images: readonly BackgroundImage[] | null
   /** Whether a read is in flight. */
   readonly loadingImages: boolean
 }
@@ -737,7 +742,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
       screen: 'loading',
       visible: true,
       error: null,
-      images: [],
+      images: null,
       loadingImages: true,
     },
     Cmd.batch(

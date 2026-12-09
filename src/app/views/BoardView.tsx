@@ -77,7 +77,7 @@ export function BoardView({
 }) {
   const { data, busy, today } = model
   const { board } = data
-  const backdrop = resolveBackground(board.background, model.images)
+  const backdrop = resolveBackground(board.background, model.images ?? [])
   const onImage = backdrop.kind === 'image'
   const saving = model.saving.length > 0
   const [confirming, setConfirming] = useState(false)

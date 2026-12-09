@@ -26,7 +26,9 @@ import type { Board } from '@/domain/board'
  * Picking the board's background: one of the site library's images, one of
  * the preset colours, or none. A pick applies at once and the dialog stays
  * open. Images are added in SharePoint, through the link here; they show up
- * the next time this opens. Works on an archived board too.
+ * the next time this opens. Works on an archived board too. The note that the
+ * board's image was removed shows only once the library has been read, so a
+ * failed read never claims it.
  */
 export function BackgroundDialog({
   board,
@@ -37,7 +39,8 @@ export function BackgroundDialog({
   dispatch,
 }: {
   board: Board
-  images: readonly BackgroundImage[]
+  /** The library's images, or `null` until a read has succeeded. */
+  images: readonly BackgroundImage[] | null
   /** Whether the images are being read. */
   loadingImages: boolean
   /** The library's page in SharePoint, where images are added. */
@@ -49,7 +52,7 @@ export function BackgroundDialog({
     dispatch({ kind: 'BoardEdited', patch: { background } })
   const isCurrent = (bg: Background) => sameBackground(bg, board.background)
   const removed =
-    !loadingImages &&
+    images !== null &&
     board.background.kind === 'image' &&
     resolveBackground(board.background, images).kind === 'none'
 
@@ -76,9 +79,13 @@ export function BackgroundDialog({
 
         <section className='flex flex-col gap-2'>
           <h3 className='font-medium'>Images</h3>
-          {images.length === 0 ? (
+          {images === null || images.length === 0 ? (
             <p className='text-muted-foreground'>
-              {loadingImages ? 'Loading images…' : 'No images yet.'}
+              {images !== null
+                ? 'No images yet.'
+                : loadingImages
+                  ? 'Loading images…'
+                  : 'Couldn’t load the images. Reopen this to try again.'}
             </p>
           ) : (
             <ul className='grid max-h-72 grid-cols-3 gap-3 overflow-y-auto p-1'>

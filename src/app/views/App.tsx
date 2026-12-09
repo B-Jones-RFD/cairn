@@ -45,7 +45,7 @@ export function App({
         <BoardList
           user={model.user}
           boards={model.boards}
-          images={model.images}
+          images={model.images ?? []}
           due={model.due}
           busy={model.busy}
           dispatch={dispatch}

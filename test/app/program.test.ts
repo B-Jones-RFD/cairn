@@ -1663,8 +1663,9 @@ describe('background images', () => {
     const { store, calls } = pictured()
     calls.fail = true
     const a = await launch(app(store))
+    // Not known yet, rather than an empty library.
     expect(screen(a, 'boards')).toMatchObject({
-      images: [],
+      images: null,
       loadingImages: false,
       error: null,
       failures: 0,
@@ -1679,6 +1680,13 @@ describe('background images', () => {
     const before = screen(a, 'board')
     await send(a, { kind: 'PanelOpened', panel: 'background' })
     expect(screen(a, 'board')).toEqual({ ...before, loadingImages: false })
+  })
+
+  it('tells an empty library from one not read yet', async () => {
+    const [loading] = app().program.init()
+    expect(loading.images).toBe(null)
+    const a = await launch(app())
+    expect(screen(a, 'boards').images).toEqual([])
   })
 
   it('saves a pick as one board edit, and sends nothing for the current background', async () => {
