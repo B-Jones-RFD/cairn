@@ -5,9 +5,11 @@ import type {
   SpClient,
   SpError,
 } from '../../src/sharepoint/client.js'
+import { LISTS } from '../../src/sharepoint/schema.js'
 import {
   checkSetup,
   createMissing,
+  describeStep,
   needsCreate,
   recycleLists,
   type FieldStatus,
@@ -73,7 +75,7 @@ const forbidden: SpError = {
 }
 
 describe('checkSetup', () => {
-  it('reports three missing lists on an empty site', async () => {
+  it('reports three missing lists and a missing library on an empty site', async () => {
     const report = await check(fakeSite())
     expect(report.web.title).toBe('Dev Site')
     expect(report.canManageLists).toBe(true)
@@ -81,6 +83,7 @@ describe('checkSetup', () => {
       ['CairnBoards', 'missing'],
       ['CairnLists', 'missing'],
       ['CairnCards', 'missing'],
+      ['CairnBackgrounds', 'missing'],
     ])
     expect(report.complete).toBe(false)
     expect(needsCreate(report)).toBe(true)
@@ -149,6 +152,27 @@ describe('checkSetup', () => {
     expect(boards?.state === 'present' && boards.itemCount).toBe(3)
   })
 
+  it('reports a missing library on an otherwise complete site', async () => {
+    const site = await complete()
+    site.lists.splice(3, 1)
+    const report = await check(site)
+    expect(report.lists.map((l) => [l.key, l.state])).toEqual([
+      ['boards', 'present'],
+      ['lists', 'present'],
+      ['cards', 'present'],
+      ['backgrounds', 'missing'],
+    ])
+    expect(report.complete).toBe(false)
+    expect(needsCreate(report)).toBe(true)
+  })
+
+  it('reports the library’s file count as its item count', async () => {
+    const site = await complete()
+    list(site, 'CairnBackgrounds').ItemCount = 5
+    const library = (await check(site)).lists[3]
+    expect(library?.state === 'present' && library.itemCount).toBe(5)
+  })
+
   it('is a Left when a read fails', async () => {
     const site = fakeSite()
     site.failOn = { fragment: 'effectivebasepermissions', error: forbidden }
@@ -167,17 +191,20 @@ describe('createMissing', () => {
       { kind: 'list-created', list: 'CairnBoards' },
       { kind: 'list-created', list: 'CairnLists' },
       { kind: 'list-created', list: 'CairnCards' },
+      { kind: 'list-created', list: 'CairnBackgrounds' },
     ])
-    expect(steps).toHaveLength(3 + 3 + 3 + 7)
+    expect(steps).toHaveLength(4 + 4 + 3 + 7 + 2)
     expect(
       site.writes.map((w) => w.path.replace(/guid'[^']+'/, 'guid'))
     ).toEqual([
       '_api/web/lists',
-      ...Array(3).fill('_api/web/lists(guid)/fields/createfieldasxml'),
+      ...Array(4).fill('_api/web/lists(guid)/fields/createfieldasxml'),
       '_api/web/lists',
       ...Array(3).fill('_api/web/lists(guid)/fields/createfieldasxml'),
       '_api/web/lists',
       ...Array(7).fill('_api/web/lists(guid)/fields/createfieldasxml'),
+      '_api/web/lists',
+      ...Array(2).fill('_api/web/lists(guid)/fields/createfieldasxml'),
     ])
     expect((await check(site)).complete).toBe(true)
   })
@@ -247,6 +274,47 @@ describe('createMissing', () => {
     expect(after.CairnPosition).toBe('wrong-type')
   })
 
+  it('creates the library as a Picture Library with its fields, and adds Background to existing boards', async () => {
+    const site = await complete()
+    site.lists.splice(3, 1)
+    const boards = list(site, 'CairnBoards')
+    boards.fields = boards.fields.filter(
+      (f) => f.InternalName !== 'CairnBackground'
+    )
+
+    const steps = right(
+      await createMissing(site.client, await check(site)).run()
+    )
+    expect(steps).toEqual([
+      { kind: 'field-created', list: 'CairnBoards', field: 'CairnBackground' },
+      { kind: 'list-created', list: 'CairnBackgrounds' },
+      {
+        kind: 'field-created',
+        list: 'CairnBackgrounds',
+        field: 'CairnCredit',
+      },
+      {
+        kind: 'field-created',
+        list: 'CairnBackgrounds',
+        field: 'CairnArchived',
+      },
+    ])
+    const created = site.writes.find((w) => w.path === '_api/web/lists')
+    expect(created?.body).toEqual({
+      Title: 'CairnBackgrounds',
+      Description: LISTS.backgrounds.description,
+      BaseTemplate: 109,
+    })
+    expect(list(site, 'CairnBackgrounds').BaseTemplate).toBe(109)
+    expect(fieldOf(site, 'CairnBoards', 'CairnBackground')).toMatchObject({
+      TypeAsString: 'Text',
+    })
+    expect(fieldOf(site, 'CairnBackgrounds', 'CairnArchived')).toMatchObject({
+      TypeAsString: 'Boolean',
+    })
+    expect((await check(site)).complete).toBe(true)
+  })
+
   it('creates a missing later list against the existing Boards list', async () => {
     const site = await complete()
     const boardsId = list(site, 'CairnBoards').Id
@@ -283,14 +351,14 @@ describe('createMissing', () => {
   it('starts a fresh log on each run', async () => {
     const site = fakeSite()
     const run = createMissing(site.client, await check(site))
-    expect(right(await run.run())).toHaveLength(16)
+    expect(right(await run.run())).toHaveLength(20)
     site.lists.length = 0
-    expect(right(await run.run())).toHaveLength(16)
+    expect(right(await run.run())).toHaveLength(20)
   })
 })
 
 describe('recycleLists', () => {
-  it('recycles the lists in reverse creation order', async () => {
+  it('recycles the lists in reverse creation order, then the library', async () => {
     const site = await complete()
     const steps = right(
       await recycleLists(site.client, await check(site)).run()
@@ -299,11 +367,13 @@ describe('recycleLists', () => {
       { kind: 'list-recycled', list: 'CairnCards' },
       { kind: 'list-recycled', list: 'CairnLists' },
       { kind: 'list-recycled', list: 'CairnBoards' },
+      { kind: 'list-recycled', list: 'CairnBackgrounds' },
     ])
     expect(site.writes.map((w) => w.path)).toEqual([
       "_api/web/lists/getbytitle('CairnCards')/recycle()",
       "_api/web/lists/getbytitle('CairnLists')/recycle()",
       "_api/web/lists/getbytitle('CairnBoards')/recycle()",
+      "_api/web/lists/getbytitle('CairnBackgrounds')/recycle()",
     ])
     expect(site.lists).toEqual([])
   })
@@ -314,7 +384,11 @@ describe('recycleLists', () => {
     const steps = right(
       await recycleLists(site.client, await check(site)).run()
     )
-    expect(steps.map((s) => s.list)).toEqual(['CairnLists', 'CairnBoards'])
+    expect(steps.map((s) => s.list)).toEqual([
+      'CairnLists',
+      'CairnBoards',
+      'CairnBackgrounds',
+    ])
   })
 
   it('stops at the first failure with the steps so far', async () => {
@@ -329,6 +403,18 @@ describe('recycleLists', () => {
     expect(site.lists.map((l) => l.Title)).toEqual([
       'CairnBoards',
       'CairnLists',
+      'CairnBackgrounds',
     ])
+  })
+})
+
+describe('describeStep', () => {
+  it('calls the library a library and the rest lists', () => {
+    expect(
+      describeStep({ kind: 'list-created', list: 'CairnBackgrounds' })
+    ).toBe('Created library CairnBackgrounds')
+    expect(describeStep({ kind: 'list-recycled', list: 'CairnCards' })).toBe(
+      'Sent list CairnCards to the recycle bin'
+    )
   })
 })

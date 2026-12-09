@@ -17,6 +17,7 @@
  */
 
 import type { AsyncIO, Either } from '@b-jones-rfd/func-help'
+import type { BackgroundImage } from '../domain/background.js'
 import type {
   AssignedCard,
   Board,
@@ -78,7 +79,7 @@ export type NewCard = {
 
 /** The board fields to change. `members` replaces the whole member list. */
 export type BoardPatch = Partial<
-  Pick<Board, 'title' | 'description' | 'members' | 'archived'>
+  Pick<Board, 'title' | 'description' | 'members' | 'archived' | 'background'>
 >
 
 /** The list fields to change. */
@@ -184,6 +185,14 @@ export type BoardStore = {
     boardId: BoardId,
     changes: PositionChanges
   ) => StoreResult<Repositioned>
+  /**
+   * The images boards can use as a background: the library's unarchived
+   * images of a used type (JPG or PNG), sorted by title ignoring case, then
+   * by id. People add them in SharePoint, not through the store.
+   */
+  readonly backgrounds: () => StoreResult<readonly BackgroundImage[]>
+  /** The address of the backgrounds library's page, where people add images. */
+  readonly backgroundsLibraryUrl: () => string
   /**
    * Everything on board `boardId` modified after `cursor` (an ISO timestamp,
    * such as the newest `modified` the app has seen), each at its newest

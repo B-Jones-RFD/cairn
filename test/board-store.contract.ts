@@ -12,7 +12,8 @@
  * returned before.
  *
  * The store needs at least two site users besides the current one, for the
- * member and assignee rules.
+ * member and assignee rules. Asked for `images`, the factory gives the store
+ * those background images, with item IDs 1, 2, … in the order given.
  *
  * Versions order copies of an item instead: a new entity has a `version` of
  * at least 1, each update returns a strictly higher one than the copy it
@@ -21,8 +22,9 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest'
+import { NO_BACKGROUND } from '../src/domain/background.js'
 import type { Board, CardList, Member } from '../src/domain/board.js'
-import { BoardId, CardId, ListId } from '../src/domain/ids.js'
+import { BoardId, CardId, ImageId, ListId } from '../src/domain/ids.js'
 import type {
   BoardChanges,
   BoardStore,
@@ -66,10 +68,24 @@ export type ContractStore = {
   readonly tick: (ms: number) => void
 }
 
+/** A background image for a contract store: its title, and whether it is archived. */
+export type ContractImage = {
+  readonly title: string
+  readonly archived?: boolean
+}
+
+/** What a contract store starts with besides its users. */
+export type ContractOptions = {
+  /** The site's background images, with item IDs 1, 2, … in this order. */
+  readonly images?: readonly ContractImage[]
+}
+
 /** Register the contract tests for the adapter `name`. */
 export const boardStoreContract = (
   name: string,
-  makeStore: () => ContractStore | Promise<ContractStore>
+  makeStore: (
+    options?: ContractOptions
+  ) => ContractStore | Promise<ContractStore>
 ): void => {
   describe(`BoardStore contract: ${name}`, () => {
     let store: BoardStore
@@ -811,6 +827,83 @@ export const boardStoreContract = (
       it('returns nothing when nothing is assigned to the current user', async () => {
         await boardWithList()
         expect(await right(store.myCards())).toEqual([])
+      })
+    })
+
+    describe('backgrounds', () => {
+      it('starts a new board with none, and saves one as a field patch at a higher version', async () => {
+        const { board } = await boardWithList()
+        expect(board.background).toEqual(NO_BACKGROUND)
+
+        const teal = await right(
+          store.updateBoard(board.id, {
+            background: { kind: 'color', key: 'teal' },
+          })
+        )
+        expect(teal).toEqual({
+          ...board,
+          background: { kind: 'color', key: 'teal' },
+          modified: teal.modified,
+          version: teal.version,
+        })
+        expect(teal.version).toBeGreaterThan(board.version)
+
+        // The store doesn't check that an image exists: readers treat a missing one as none.
+        const image = await right(
+          store.updateBoard(board.id, {
+            background: { kind: 'image', id: ImageId(MISSING) },
+          })
+        )
+        expect(image.background).toEqual({
+          kind: 'image',
+          id: ImageId(MISSING),
+        })
+        expect(image.version).toBeGreaterThan(teal.version)
+        expect((await right(store.loadBoard(board.id))).board).toEqual(image)
+
+        const none = await right(
+          store.updateBoard(board.id, { background: NO_BACKGROUND })
+        )
+        expect(none.background).toEqual(NO_BACKGROUND)
+        expect((await right(store.listBoards()))[0]).toEqual(none)
+      })
+
+      it('changesSince carries a background change', async () => {
+        const { board } = await boardWithList()
+        tick(2000)
+        await right(
+          store.updateBoard(board.id, {
+            background: { kind: 'color', key: 'rose' },
+          })
+        )
+        const changes = await right(
+          store.changesSince(board.id, board.modified)
+        )
+        expect(changes.board?.background).toEqual({
+          kind: 'color',
+          key: 'rose',
+        })
+      })
+
+      it('has no images when the site has none', async () => {
+        expect(await right(store.backgrounds())).toEqual([])
+      })
+
+      it('leaves out archived images and sorts by title ignoring case, then id', async () => {
+        const { store: withImages } = await makeStore({
+          images: [
+            { title: 'beta' },
+            { title: 'Alpha' },
+            { title: 'Gamma', archived: true },
+            { title: 'alpha' },
+          ],
+        })
+        const images = await right(withImages.backgrounds())
+        expect(images.map((i) => [i.id, i.title])).toEqual([
+          [2, 'Alpha'],
+          [4, 'alpha'],
+          [1, 'beta'],
+        ])
       })
     })
 

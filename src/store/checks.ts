@@ -9,6 +9,7 @@
  */
 
 import { Either } from '@b-jones-rfd/func-help'
+import { formatBackground, type Background } from '../domain/background.js'
 import type { Member } from '../domain/board.js'
 import { isoDate } from '../domain/json.js'
 import { isValidKey } from '../domain/position.js'
@@ -55,6 +56,18 @@ export const checkDue = (due: string | null | undefined): Result<void> =>
     : isoDate(due, 'due').fold(
         () => invalid<void>(`due is not YYYY-MM-DD: ${due}`),
         () => ok
+      )
+
+/**
+ * Refuse a background whose stored form doesn't fit the `CairnBackground`
+ * field. Whether its image exists isn't checked: an image can be archived at
+ * any moment, so readers treat a missing one as none.
+ */
+export const checkBackground = (bg: Background | undefined): Result<void> =>
+  bg === undefined || formatBackground(bg).length <= FIELDS.background.maxLength
+    ? ok
+    : invalid<void>(
+        `background is longer than ${FIELDS.background.maxLength} characters`
       )
 
 /**

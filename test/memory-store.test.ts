@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Member } from '../src/domain/board.js'
 import { MemberId } from '../src/domain/ids.js'
-import { memoryStore } from '../src/store/memory-store.js'
+import { ImageId } from '../src/domain/ids.js'
+import { memoryStore, type MemoryImage } from '../src/store/memory-store.js'
 import type { StoreResult } from '../src/store/board-store.port.js'
-import { boardStoreContract } from './board-store.contract.js'
+import {
+  boardStoreContract,
+  type ContractOptions,
+} from './board-store.contract.js'
 
 const ann: Member = {
   userId: 7,
@@ -22,6 +26,23 @@ const others: readonly Member[] = [
   { userId: 15, email: MemberId('cy@example.com'), name: 'Cy' },
 ]
 
+/** The contract's images as `MemoryStore` takes them, with ids 1, 2, … */
+const imagesFor = (options?: ContractOptions): readonly MemoryImage[] =>
+  (options?.images ?? []).map((image, i) => {
+    const url = `https://example.com/${i + 1}.jpg?v=1`
+    return {
+      id: ImageId(i + 1),
+      title: image.title,
+      url,
+      thumbUrl: url,
+      pickerUrl: url,
+      credit: '',
+      bytes: 1000,
+      version: 1,
+      ...(image.archived === undefined ? {} : { archived: image.archived }),
+    }
+  })
+
 /** A clock that ticks 1 s on each read. */
 const ticking = () => {
   let t = Date.UTC(2026, 11, 8)
@@ -34,7 +55,7 @@ const manual = () => {
   return { now: () => t, tick: (ms: number) => void (t += ms) }
 }
 
-boardStoreContract('MemoryStore (ticking clock)', () => {
+boardStoreContract('MemoryStore (ticking clock)', (options) => {
   const auto = ticking()
   let offset = 0
   return {
@@ -42,18 +63,29 @@ boardStoreContract('MemoryStore (ticking clock)', () => {
       user: ann,
       users: others,
       now: () => auto() + offset,
+      images: imagesFor(options),
     }),
     tick: (ms) => void (offset += ms),
   }
 })
-boardStoreContract('MemoryStore (stopped clock)', () => ({
-  store: memoryStore({ user: ann, users: others, now: () => 0 }),
+boardStoreContract('MemoryStore (stopped clock)', (options) => ({
+  store: memoryStore({
+    user: ann,
+    users: others,
+    now: () => 0,
+    images: imagesFor(options),
+  }),
   tick: () => undefined,
 }))
-boardStoreContract('MemoryStore (manual clock)', () => {
+boardStoreContract('MemoryStore (manual clock)', (options) => {
   const clock = manual()
   return {
-    store: memoryStore({ user: ann, users: others, now: clock.now }),
+    store: memoryStore({
+      user: ann,
+      users: others,
+      now: clock.now,
+      images: imagesFor(options),
+    }),
     tick: clock.tick,
   }
 })

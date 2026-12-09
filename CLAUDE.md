@@ -8,8 +8,11 @@ Status: spike. The domain model, the `BoardStore` port and both adapters are tes
 list, create a board, lists and cards; editing boards, lists and cards in place and in a card dialog,
 members, archive and restore, drag-and-drop to reorder lists and cards, with a drop that finds no short key
 rebalancing its container in one `$batch`; removing a member unassigns them from the board's cards; overdue and
-due-soon marks, and a My cards screen of your cards across boards with an "n due" count on the board list) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
-production build. A separate setup page checks, creates and deletes the lists. While the tab is visible, the
+due-soon marks, a My cards screen of your cards across boards with an "n due" count on the board list, and board
+backgrounds: an image from the site's `CairnBackgrounds` Picture Library or a preset colour, behind the board and as
+a board-list thumbnail) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
+production build. A separate setup page checks, creates and deletes the lists and the library. Background images
+are read quietly (at start, on entering the board list, on opening the dialog), never in the poll. While the tab is visible, the
 board list and an open board poll every 15 s (`src/app/subs.ts`; a board uses `changesSince`); My cards and
 the board list's count re-read `myCards` every 60 s, since it reads every board. Both stores
 enforce the business rules in `src/store/checks.ts`: assignees must be board members, no cards into archived
@@ -54,11 +57,11 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
 
 ## Layout
 
-- `src/domain` – pure: ids, fractional position keys, the board entities and their view helpers, JSON
+- `src/domain` – pure: ids, fractional position keys, the board entities and their view helpers, board backgrounds (`background.ts`), JSON
   decoders. No I/O.
 - `src/store` – the `BoardStore` port, the write checks both adapters share (`checks.ts`),
   `MemoryStore` and `SharePointStore`.
-- `src/sharepoint` – `schema.ts` (the three lists and their fields, in one place), `client.ts` (the
+- `src/sharepoint` – `schema.ts` (the three lists, the backgrounds library and their fields, in one place), `client.ts` (the
   same-origin REST client, shared by the setup page and `SharePointStore`) and `setup.ts` (check,
   create, recycle; imported only by the setup page, never by the app).
 - `src/theme` – `theme.ts`: the pure theme (System, Light or Dark, saved per browser in `localStorage` under
@@ -68,12 +71,12 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
   the board list's `ThemeToggle` reads it with `useSyncExternalStore`.
 - `src/brand` – `mark.ts`: the cairn mark's shapes as data and `markSvg`, the one source for the icon
   artwork. `public/favicon.svg` must equal `markSvg('favicon')` (a test checks it).
-- `src/dev` – sample data for `pnpm dev`.
+- `src/dev` – sample data for `pnpm dev`, and its background images (`src/dev/backgrounds/`, SVG fixtures only the dev seed imports).
 - `src/app` – the tea-set program (`program.ts`), its subscriptions (`subs.ts`: visibility and the poll timer), its effects over an injected `AppEnv` (the store),
   React views and the entry `main.tsx`, which sets the tab title from `pageTitle(model)` before each render. `main.tsx` picks the store: `MemoryStore` and the seed when
   `import.meta.env.DEV` (imported dynamically, so a production build carries neither), otherwise
   `discoverWeb` → `createClient` → `openSharePointStore`, with a not-set-up screen linking to
-  `../cairn-setup/index.aspx` when the lists are missing. Shared UI components live in `src/app/components/ui`.
+  `../cairn-setup/index.aspx` when a list, the library or a `Cairn` field is missing (the open step checks all three). Shared UI components live in `src/app/components/ui`.
 - `public/` – the app's static icon files (favicon SVG and ICO, PNG icons) and `manifest.json`, copied
   into `dist/app` as-is with fixed names. `setup/public/` holds the setup page's copies of the two favicons;
   a test keeps them identical to the app's.

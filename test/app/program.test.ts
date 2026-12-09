@@ -28,6 +28,7 @@ import {
 } from '../../src/domain/board.js'
 import {
   BoardId,
+  ImageId,
   MemberId,
   type CardId,
   type ListId,
@@ -38,7 +39,8 @@ import type {
   StoreError,
   StoreResult,
 } from '../../src/store/board-store.port.js'
-import { memoryStore } from '../../src/store/memory-store.js'
+import { memoryStore, type MemoryImage } from '../../src/store/memory-store.js'
+import type { Background } from '../../src/domain/background.js'
 
 const ann: Member = {
   userId: 7,
@@ -76,7 +78,13 @@ const app = (store: BoardStore = fresh()): App => {
   return {
     program: appProgram(env),
     store,
-    model: { screen: 'loading', visible: true, error: null },
+    model: {
+      screen: 'loading',
+      visible: true,
+      error: null,
+      images: [],
+      loadingImages: false,
+    },
   }
 }
 
@@ -1572,5 +1580,135 @@ describe('pageTitle', () => {
     const a = await launch()
     await send(a, { kind: 'MyCardsOpened' })
     expect(pageTitle(a.model)).toBe('My cards')
+  })
+})
+
+describe('background images', () => {
+  const harbour: MemoryImage = {
+    id: ImageId(1),
+    title: 'Harbour',
+    url: 'https://example.com/harbour.jpg?v=1',
+    thumbUrl: 'https://example.com/_t/harbour_jpg.jpg?v=1',
+    pickerUrl: 'https://example.com/_w/harbour_jpg.jpg?v=1',
+    credit: '',
+    bytes: 1000,
+    version: 1,
+  }
+
+  /** A store with one image, counting its `backgrounds` reads; `fail` makes them fail. */
+  const pictured = () => {
+    let t = Date.UTC(2026, 11, 8)
+    const inner = memoryStore({
+      user: ann,
+      users: [bo, cy],
+      now: () => (t += 1000),
+      images: [harbour],
+    })
+    const calls = { backgrounds: 0, fail: false }
+    const store: BoardStore = {
+      ...inner,
+      backgrounds: () => {
+        calls.backgrounds += 1
+        return calls.fail
+          ? AsyncIO.of(Either.left<StoreError, never>(offline))
+          : inner.backgrounds()
+      },
+    }
+    return { store, calls }
+  }
+
+  it('loads on startup, once, though the board list is entered meanwhile', async () => {
+    const { store, calls } = pictured()
+    const a = await launch(app(store))
+    expect(screen(a, 'boards')).toMatchObject({
+      images: [harbour],
+      loadingImages: false,
+    })
+    expect(calls.backgrounds).toBe(1)
+  })
+
+  it('starts no second read while one is in flight', async () => {
+    const { store, calls } = pictured()
+    const { a } = await editing(store)
+    const reading = { ...screen(a, 'board'), loadingImages: true }
+    const [model, cmd] = a.program.update(
+      { kind: 'PanelOpened', panel: 'background' },
+      reading
+    )
+    expect(model).toMatchObject({ panel: 'background', loadingImages: true })
+    expect(cmd).toEqual(Cmd.none)
+    expect(calls.backgrounds).toBe(1)
+  })
+
+  it('loads again on entering the board list and on opening the background dialog, not other panels', async () => {
+    const { store, calls } = pictured()
+    const { a } = await editing(store)
+    expect(calls.backgrounds).toBe(1)
+    expect(screen(a, 'board').images).toEqual([harbour])
+
+    await send(a, { kind: 'PanelOpened', panel: 'members' })
+    await send(a, { kind: 'PanelOpened', panel: 'archived' })
+    expect(calls.backgrounds).toBe(1)
+    await send(a, { kind: 'PanelOpened', panel: 'background' })
+    expect(screen(a, 'board').panel).toBe('background')
+    expect(calls.backgrounds).toBe(2)
+
+    await send(a, { kind: 'PanelClosed' })
+    await send(a, { kind: 'BackRequested' })
+    expect(screen(a, 'boards').images).toEqual([harbour])
+    expect(calls.backgrounds).toBe(3)
+  })
+
+  it('changes nothing else when a read fails: no banner, no retry note, no failure counted', async () => {
+    const { store, calls } = pictured()
+    calls.fail = true
+    const a = await launch(app(store))
+    expect(screen(a, 'boards')).toMatchObject({
+      images: [],
+      loadingImages: false,
+      error: null,
+      failures: 0,
+    })
+
+    calls.fail = false
+    await send(a, { kind: 'CreateRequested', title: 'Plans' })
+    await send(a, { kind: 'PanelOpened', panel: 'background' })
+    expect(screen(a, 'board').images).toEqual([harbour])
+
+    calls.fail = true
+    const before = screen(a, 'board')
+    await send(a, { kind: 'PanelOpened', panel: 'background' })
+    expect(screen(a, 'board')).toEqual({ ...before, loadingImages: false })
+  })
+
+  it('saves a pick as one board edit, and sends nothing for the current background', async () => {
+    const { store } = pictured()
+    const { a } = await editing(store)
+    const board = screen(a, 'board').data.board
+    await send(a, { kind: 'PanelOpened', panel: 'background' })
+
+    const image: Background = { kind: 'image', id: harbour.id }
+    const [shown, cmd] = a.program.update(
+      { kind: 'BoardEdited', patch: { background: image } },
+      a.model
+    )
+    expect(screen({ ...a, model: shown }, 'board')).toMatchObject({
+      saving: [{ entity: 'board', id: board.id, patch: { background: image } }],
+      panel: 'background',
+    })
+    a.model = shown
+    await settle(a, cmd)
+    const saved = screen(a, 'board').data.board
+    expect(saved.background).toEqual(image)
+    expect(saved.version).toBe(board.version + 1)
+    expect((await stored(a)).board).toEqual(saved)
+
+    const again = a.program.update(
+      { kind: 'BoardEdited', patch: { background: { ...image } } },
+      a.model
+    )
+    expect(again[0]).toBe(a.model)
+    expect(again[1]).toEqual(Cmd.none)
+    expect((await stored(a)).board.version).toBe(saved.version)
   })
 })

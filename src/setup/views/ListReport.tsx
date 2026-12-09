@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/app/components/ui/card'
+import { isLibrary, LISTS } from '@/sharepoint/schema'
 import type { FieldCheck, ListStatus } from '@/sharepoint/setup'
 
 const STATUS: Record<FieldCheck['status'], string> = {
@@ -23,16 +24,33 @@ const statusText = (check: FieldCheck): string =>
       ? `Missing (found ${check.actual})`
       : `${STATUS[check.status]}: ${check.actual}`
 
-/** One list: present or missing, its item count, and each field's status. */
+/** "3 items", or "3 files" for a library. */
+export const countText = (list: ListStatus & { state: 'present' }): string => {
+  const unit = isLibrary(LISTS[list.key]) ? 'file' : 'item'
+  return `${list.itemCount} ${unit}${list.itemCount === 1 ? '' : 's'}`
+}
+
+/**
+ * One list or the library: present or missing, its item (or file) count, and
+ * each field's status.
+ */
 export function ListReport({ list }: { list: ListStatus }) {
   return (
     <Card size='sm'>
       <CardHeader>
-        <CardTitle>{list.title}</CardTitle>
+        <CardTitle>
+          {list.title}
+          {isLibrary(LISTS[list.key]) ? (
+            <span className='font-normal text-muted-foreground'>
+              {' '}
+              (picture library)
+            </span>
+          ) : null}
+        </CardTitle>
         <CardDescription>
           {list.state === 'missing'
             ? 'Missing'
-            : `Present · ${list.itemCount} ${list.itemCount === 1 ? 'item' : 'items'}`}
+            : `Present · ${countText(list)}`}
         </CardDescription>
       </CardHeader>
       {list.state === 'present' ? (

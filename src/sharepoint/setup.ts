@@ -1,7 +1,9 @@
 /**
- * Setting cairn up on a site: check which of its lists and fields exist,
- * create whatever is missing, and send the lists to the recycle bin. Only the
- * setup page imports this; the app never carries it.
+ * Setting cairn up on a site: check which of its lists, its library and their
+ * fields exist, create whatever is missing, and send them to the recycle bin.
+ * The library (board background images) is handled as a list made from
+ * another template. Only the setup page imports this; the app never carries
+ * it.
  *
  * Everything goes through an {@link SpClient}, so tests run it against a
  * fake site. Create is idempotent: it creates only what the report says is
@@ -34,6 +36,7 @@ import {
 } from './client.js'
 import {
   fieldXml,
+  isLibrary,
   SCHEMA,
   type FieldDef,
   type FieldKind,
@@ -61,7 +64,7 @@ export type FieldCheck = {
   readonly actual?: string
 }
 
-/** One list's check. */
+/** One list's (or the library's) check. `itemCount` counts a library's files. */
 export type ListStatus =
   | { readonly key: ListKey; readonly title: string; readonly state: 'missing' }
   | {
@@ -79,9 +82,9 @@ export type SetupReport = {
   readonly web: WebInfo
   /** Whether the signed-in person may create and delete lists here. */
   readonly canManageLists: boolean
-  /** Every cairn list, in creation order. */
+  /** Every cairn list and the library, in creation order. */
   readonly lists: readonly ListStatus[]
-  /** Every list present and every field `ok`. */
+  /** Every list and the library present, and every field `ok`. */
   readonly complete: boolean
 }
 
@@ -113,17 +116,23 @@ export type SetupFailure = {
   readonly steps: readonly SetupStep[]
 }
 
+/** "list" or "library", for the list titled `title`. */
+const noun = (title: string): string => {
+  const def = SCHEMA.find((l) => l.title === title)
+  return def !== undefined && isLibrary(def) ? 'library' : 'list'
+}
+
 /** A sentence for one step. */
 export const describeStep = (step: SetupStep): string => {
   switch (step.kind) {
     case 'list-created':
-      return `Created list ${step.list}`
+      return `Created ${noun(step.list)} ${step.list}`
     case 'field-created':
       return `Created field ${step.field} on ${step.list}`
     case 'field-indexed':
       return `Indexed field ${step.field} on ${step.list}`
     case 'list-recycled':
-      return `Sent list ${step.list} to the recycle bin`
+      return `Sent ${noun(step.list)} ${step.list} to the recycle bin`
   }
 }
 
@@ -135,7 +144,7 @@ export const needsCreate = (report: SetupReport): boolean =>
       l.fields.some((f) => f.status === 'missing' || f.status === 'not-indexed')
   )
 
-/** Whether any cairn list exists, so there is something to delete. */
+/** Whether any cairn list or the library exists, so there is something to delete. */
 export const hasLists = (report: SetupReport): boolean =>
   report.lists.some((l) => l.state === 'present')
 
@@ -377,14 +386,14 @@ export const checkSetup = (
 const decodeCreatedList = (input: unknown, path: string) =>
   object(input, path).bind((o) => field(o, 'Id', text, path))
 
-/** Create the list `def` describes; its id. */
+/** Create the list or library `def` describes, from its template; its id. */
 const createList = async (client: SpClient, def: ListDef): Promise<string> =>
   normalizeId(
     await read(
       client.post('_api/web/lists', {
         Title: def.title,
         Description: def.description,
-        BaseTemplate: 100,
+        BaseTemplate: def.baseTemplate,
       }),
       decodeCreatedList
     )
@@ -481,16 +490,25 @@ export const createMissing = (
   })
 
 /**
- * Send every cairn list that exists to the site's recycle bin, in reverse
- * creation order (lists that look up others go first). Recoverable from the
- * recycle bin. Stops at the first failure, as {@link createMissing} does.
+ * The order {@link recycleLists} goes in: the lists in reverse creation order
+ * (lists that look up others go first), then the library.
+ */
+const RECYCLE_ORDER: readonly ListDef[] = [
+  ...SCHEMA.filter((l) => !isLibrary(l)).reverse(),
+  ...SCHEMA.filter(isLibrary),
+]
+
+/**
+ * Send every cairn list that exists, then the library, to the site's recycle
+ * bin (see {@link RECYCLE_ORDER}). Recoverable from the recycle bin. Stops at
+ * the first failure, as {@link createMissing} does.
  */
 export const recycleLists = (
   client: SpClient,
   report: SetupReport
 ): AsyncIO<Either<SetupFailure, readonly SetupStep[]>> =>
   logged(async (steps) => {
-    for (const def of [...SCHEMA].reverse()) {
+    for (const def of RECYCLE_ORDER) {
       const status = report.lists.find((l) => l.key === def.key)
       if (status === undefined || status.state === 'missing') continue
       await call(

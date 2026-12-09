@@ -8,8 +8,10 @@
  * IDs increase per list from 1, `Modified` is stamped in whole seconds from
  * the injected clock, `owshiddenversion` starts at 1 and goes up by one on
  * each `MERGE`, `$select` and `$expand` shape what comes back (an
- * unset field reads as `null`), `$filter` understands `<field> eq <number>`
- * and `<field> ge datetime'…'` joined by `and`, and `$top` pages with an
+ * unset field reads as `null`; an expanded object field such as a file's
+ * `File` gives the sub-fields selected), `$filter` understands
+ * `<field> eq|ne <number>` (a Yes/No field compares as 0 or 1),
+ * `<field> eq <true|false>` and `<field> ge datetime'…'` joined by `and`, and `$top` pages with an
  * absolute `odata.nextLink`. `_api/web/siteusers` honours the same `$filter`
  * (with `true`/`false` literals too) over each user's `PrincipalType` and
  * `IsHiddenInUI`. An expanded multi-person field with nobody set is
@@ -21,6 +23,11 @@
  * `_api/web/lists/getbytitle('…')?$select=ListItemEntityTypeFullName` reads.
  * Batch parts are verbose, so a multi-value field must come as
  * `{ results: [...] }` (stored as the array); a bare array is refused.
+ *
+ * A list remembers the `BaseTemplate` it was created with (100 when added
+ * with `addList`); {@link addFile} puts a file into a library as SharePoint
+ * lists it. `_api/web/lists/getbytitle('…')/fields` reads a list's fields by
+ * title, as the store's startup check does.
  *
  * @module
  */
@@ -55,6 +62,8 @@ export type FakeItem = {
 export type FakeList = {
   Id: string
   Title: string
+  /** 100 for a generic list, 109 for a Picture Library. */
+  BaseTemplate: number
   ItemCount: number
   fields: FakeField[]
   items: FakeItem[]
@@ -99,8 +108,21 @@ export type FakeSite = {
   canManageLists: boolean
   /** The most items one page returns, whatever `$top` asks for (SharePoint's cap is 5000). */
   pageLimit: number
-  /** Add an empty list titled `title` (without fields) and return it. */
-  readonly addList: (title: string) => FakeList
+  /** Add an empty list titled `title` (without fields), from template `baseTemplate` (default 100), and return it. */
+  readonly addList: (title: string, baseTemplate?: number) => FakeList
+}
+
+/** A file in a library, for {@link addFile}. */
+export type FakeFile = {
+  /** The file name, such as `harbour.jpg`. */
+  readonly name: string
+  readonly title?: string | null
+  readonly credit?: string | null
+  readonly archived?: boolean
+  /** The size, which SharePoint sends as a string. Defaults to `'1000'`. */
+  readonly length?: string
+  /** Whether the library has made the small and web-sized copies. Defaults to true for JPG and PNG. */
+  readonly thumbnails?: boolean
 }
 
 /** How to build a {@link fakeSite}. */
@@ -153,14 +175,19 @@ const matches = (
   filter: string
 ): boolean | null => {
   for (const clause of filter.split(' and ')) {
-    const m = /^(\w+) (eq|ge) (?:datetime'([^']+)'|(\d+)|(true|false))$/.exec(
-      clause.trim()
-    )
+    const m =
+      /^(\w+) (eq|ne|ge) (?:datetime'([^']+)'|(\d+)|(true|false))$/.exec(
+        clause.trim()
+      )
     if (m === null) return null
     const [, name = '', op, date, num, bool] = m
-    const value = item[name]
+    const raw = item[name]
+    // A Yes/No field compares with numbers as 0 or 1.
+    const value = typeof raw === 'boolean' && num !== undefined ? +raw : raw
     if (op === 'eq' && num !== undefined) {
       if (value !== Number(num)) return false
+    } else if (op === 'ne' && num !== undefined) {
+      if (value === Number(num)) return false
     } else if (op === 'eq' && bool !== undefined) {
       if (value !== (bool === 'true')) return false
     } else if (op === 'ge' && date !== undefined) {
@@ -184,9 +211,10 @@ export const fakeSite = ({
   const guid = (): string =>
     `00000000-0000-0000-0000-${String(nextGuid++).padStart(12, '0')}`
 
-  const newList = (Title: string): FakeList => ({
+  const newList = (Title: string, BaseTemplate: number): FakeList => ({
     Id: guid(),
     Title,
+    BaseTemplate,
     ItemCount: 0,
     fields: builtIns(),
     items: [],
@@ -202,13 +230,14 @@ export const fakeSite = ({
     failOn: null,
     canManageLists: true,
     pageLimit: 5000,
-    addList: (title) => {
-      const list = newList(title)
+    addList: (title, baseTemplate = 100) => {
+      const list = newList(title, baseTemplate)
       site.lists.push(list)
       return list
     },
     client: {
       webUrl: web.serverRelativeUrl,
+      origin: new URL(web.url).origin,
       get: (path) => respond('GET', path),
       post: (path, body, options = {}) => {
         site.writes.push({
@@ -308,6 +337,14 @@ export const fakeSite = ({
       else subs.set(head, [...(subs.get(head) ?? []), sub])
     }
     for (const [head, picked] of subs) {
+      const nested = item[head]
+      if (typeof nested === 'object' && nested !== null) {
+        const from = nested as Record<string, unknown>
+        out[head] = Object.fromEntries(
+          picked.map((sub) => [sub, from[sub] ?? null])
+        )
+        continue
+      }
       const ids = item[`${head}Id`]
       // As SharePoint does: with nobody set, the expanded property is left
       // out and only the (unselected) id arrays come back.
@@ -477,12 +514,23 @@ export const fakeSite = ({
         const list = byId(fields[1] ?? '')
         return list === undefined ? notFound(path) : ok({ value: list.fields })
       }
+      const fieldsByTitle =
+        /^_api\/web\/lists\/getbytitle\('([^']+)'\)\/fields(?:\?.*)?$/.exec(
+          path
+        )
+      if (fieldsByTitle !== null) {
+        const list = byTitle(fieldsByTitle[1] ?? '')
+        return list === undefined ? notFound(path) : ok({ value: list.fields })
+      }
       return notFound(path)
     }
 
     if (path === '_api/web/lists') {
-      const { Title } = body as { Title: string }
-      const list = site.addList(Title)
+      const { Title, BaseTemplate } = body as {
+        Title: string
+        BaseTemplate: number
+      }
+      const list = site.addList(Title, BaseTemplate)
       return ok({ Id: list.Id, Title })
     }
     const create =
@@ -531,4 +579,48 @@ export const fakeSite = ({
   }
 
   return site
+}
+
+/**
+ * Put `file` into `library` as SharePoint lists a library's file: a new item
+ * at version 1 with its file fields (`FileRef` under the web's library
+ * folder, `File/Length` as a string) and, when it has them, the absolute
+ * URLs of the small (`_t`) and web-sized (`_w`) copies. Returns the item.
+ */
+export const addFile = (
+  site: FakeSite,
+  library: FakeList,
+  file: FakeFile
+): FakeItem => {
+  const dot = file.name.lastIndexOf('.')
+  const stem = dot > 0 ? file.name.slice(0, dot) : file.name
+  const type = dot > 0 ? file.name.slice(dot + 1) : ''
+  const folder = `${site.web.serverRelativeUrl}/${library.Title}`
+  const thumbnails =
+    file.thumbnails ?? ['jpg', 'jpeg', 'png'].includes(type.toLowerCase())
+  const copy = (kind: string) =>
+    `${site.web.url}/${library.Title}/${kind}/${encodeURIComponent(stem)}_${type}.jpg`
+  const item: FakeItem = {
+    Id: ++library.lastItemId,
+    Modified: '2026-12-09T00:00:00Z',
+    owshiddenversion: 1,
+    FSObjType: 0,
+    Title: file.title ?? null,
+    FileRef: `${folder}/${file.name}`,
+    FileLeafRef: file.name,
+    File_x0020_Type: type,
+    File: { Length: file.length ?? '1000' },
+    CairnCredit: file.credit ?? null,
+    CairnArchived: file.archived ?? false,
+    ThumbnailExists: thumbnails,
+    EncodedAbsThumbnailUrl: thumbnails
+      ? copy('_t')
+      : `${site.web.url}/_layouts/images/icgen.gif`,
+    EncodedAbsWebImgUrl: thumbnails
+      ? copy('_w')
+      : `${site.web.url}/_layouts/images/icgen.gif`,
+  }
+  library.items.push(item)
+  library.ItemCount = library.items.length
+  return item
 }

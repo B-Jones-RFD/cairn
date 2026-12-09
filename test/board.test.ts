@@ -1,4 +1,5 @@
 import fc from 'fast-check'
+import { NO_BACKGROUND } from '../src/domain/background.js'
 import { describe, expect, it } from 'vitest'
 import {
   addDays,
@@ -39,6 +40,7 @@ const theBoard: Board = {
   description: '',
   members: [],
   archived: false,
+  background: NO_BACKGROUND,
   modified: '2026-01-01T00:00:00.000Z',
   version: 1,
 }

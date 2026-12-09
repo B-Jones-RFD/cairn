@@ -58,6 +58,14 @@
  * list is shown and again every 60 seconds of its polls, and a failed count
  * just leaves the number out, with no banner and no failure counted.
  *
+ * **Background images** (the site's library) are read quietly, outside the
+ * polls: when the app starts, on entering the board list and when the
+ * background dialog opens, one read at a time. Every screen keeps them
+ * (`images`). A failed read changes nothing else: no banner, no failure
+ * counted; boards just show no image until a read succeeds. Picking a
+ * background is an ordinary board edit; picking the one the board has sends
+ * nothing.
+ *
  * @module
  */
 
@@ -69,6 +77,7 @@ import {
   type Program,
   type Result,
 } from '@b-jones-rfd/tea-set'
+import { sameBackground, type BackgroundImage } from '../domain/background.js'
 import {
   applyChanges,
   assignedCount,
@@ -99,6 +108,7 @@ import {
   archiveBoard,
   createBoard,
   listBoards,
+  loadImages,
   loadSiteUsers,
   myCards,
   openBoard,
@@ -115,7 +125,15 @@ import type { AppError } from './errors.js'
 import { COUNT_EVERY_MS, pollInterval, subscriptions } from './subs.js'
 
 /** The dialog or panel open over a board, besides a card. */
-export type Panel = 'members' | 'archived'
+export type Panel = 'members' | 'archived' | 'background'
+
+/** The site's background images, which every screen keeps. */
+export type Backgrounds = {
+  /** The images, as last read: `[]` until the first read succeeds. */
+  readonly images: readonly BackgroundImage[]
+  /** Whether a read is in flight. */
+  readonly loadingImages: boolean
+}
 
 /** Where polling stands, on the board list and on a board. */
 export type Polling = {
@@ -128,82 +146,85 @@ export type Polling = {
 }
 
 /** One board, open. */
-export type BoardScreen = Polling & {
-  readonly screen: 'board'
-  readonly user: Member
-  readonly data: BoardData
-  /**
-   * Where the next poll's `changesSince` starts: the newest `modified` when the
-   * board was loaded, then each poll's returned cursor.
-   */
-  readonly cursor: string
-  /** Today's local date (`YYYY-MM-DD`) when the board was loaded, for overdue marks. */
-  readonly today: string
-  /** The card whose dialog is open. */
-  readonly openCard: CardId | null
-  readonly panel: Panel | null
-  /**
-   * The site's users for the member picker: `null` until the members dialog
-   * first opens on this board, `'loading'` while they load.
-   */
-  readonly siteUsers: readonly Member[] | 'loading' | null
-  /** Edits not yet saved, oldest first. The first is with the store. */
-  readonly saving: readonly Edit[]
-  /** A member whose removal (which unassigns them from cards) waits for the user to confirm. */
-  readonly removing: Member | null
-  /**
-   * Whether to poll again as soon as the poll in flight returns: a member
-   * change was saved after it started, so it may have missed the cards that
-   * change unassigned.
-   */
-  readonly pollAgain: boolean
-  /** Where Back goes: the board list, or My cards when the board was opened from there. */
-  readonly back: 'boards' | 'mine'
-  readonly busy: boolean
-  readonly error: AppError | null
-}
+export type BoardScreen = Polling &
+  Backgrounds & {
+    readonly screen: 'board'
+    readonly user: Member
+    readonly data: BoardData
+    /**
+     * Where the next poll's `changesSince` starts: the newest `modified` when the
+     * board was loaded, then each poll's returned cursor.
+     */
+    readonly cursor: string
+    /** Today's local date (`YYYY-MM-DD`) when the board was loaded, for overdue marks. */
+    readonly today: string
+    /** The card whose dialog is open. */
+    readonly openCard: CardId | null
+    readonly panel: Panel | null
+    /**
+     * The site's users for the member picker: `null` until the members dialog
+     * first opens on this board, `'loading'` while they load.
+     */
+    readonly siteUsers: readonly Member[] | 'loading' | null
+    /** Edits not yet saved, oldest first. The first is with the store. */
+    readonly saving: readonly Edit[]
+    /** A member whose removal (which unassigns them from cards) waits for the user to confirm. */
+    readonly removing: Member | null
+    /**
+     * Whether to poll again as soon as the poll in flight returns: a member
+     * change was saved after it started, so it may have missed the cards that
+     * change unassigned.
+     */
+    readonly pollAgain: boolean
+    /** Where Back goes: the board list, or My cards when the board was opened from there. */
+    readonly back: 'boards' | 'mine'
+    readonly busy: boolean
+    readonly error: AppError | null
+  }
 
 /** The board list. */
-export type BoardsScreen = Polling & {
-  readonly screen: 'boards'
-  readonly user: Member
-  /** Every board, archived ones included. */
-  readonly boards: readonly Board[]
-  /**
-   * How many of the user's cards are overdue or due soon, shown beside My
-   * cards: `null` until counted, or when the last count failed.
-   */
-  readonly due: number | null
-  /** Whether a count is in flight. */
-  readonly counting: boolean
-  /** Milliseconds of poll ticks since the last count started. */
-  readonly countAge: number
-  readonly busy: boolean
-  readonly error: AppError | null
-}
+export type BoardsScreen = Polling &
+  Backgrounds & {
+    readonly screen: 'boards'
+    readonly user: Member
+    /** Every board, archived ones included. */
+    readonly boards: readonly Board[]
+    /**
+     * How many of the user's cards are overdue or due soon, shown beside My
+     * cards: `null` until counted, or when the last count failed.
+     */
+    readonly due: number | null
+    /** Whether a count is in flight. */
+    readonly counting: boolean
+    /** Milliseconds of poll ticks since the last count started. */
+    readonly countAge: number
+    readonly busy: boolean
+    readonly error: AppError | null
+  }
 
 /** My cards: the current user's cards on every board. */
-export type MineScreen = Polling & {
-  readonly screen: 'mine'
-  readonly user: Member
-  /** The user's shown cards, or `null` until they first load. */
-  readonly cards: readonly AssignedCard[] | null
-  /** Today's local date (`YYYY-MM-DD`) when the cards were last read, for the groups. */
-  readonly today: string
-  /** The card to open once its board has loaded, while `busy` opening it. */
-  readonly opening: CardId | null
-  readonly busy: boolean
-  readonly error: AppError | null
-}
+export type MineScreen = Polling &
+  Backgrounds & {
+    readonly screen: 'mine'
+    readonly user: Member
+    /** The user's shown cards, or `null` until they first load. */
+    readonly cards: readonly AssignedCard[] | null
+    /** Today's local date (`YYYY-MM-DD`) when the cards were last read, for the groups. */
+    readonly today: string
+    /** The card to open once its board has loaded, while `busy` opening it. */
+    readonly opening: CardId | null
+    readonly busy: boolean
+    readonly error: AppError | null
+  }
 
 /** Which screen is showing, and what it shows. `error` is the banner. */
 export type Model =
-  | {
+  | (Backgrounds & {
       readonly screen: 'loading'
       /** Whether the tab is visible, kept for the screen that follows. */
       readonly visible: boolean
       readonly error: AppError | null
-    }
+    })
   | BoardsScreen
   | MineScreen
   | BoardScreen
@@ -360,6 +381,11 @@ export type Msg =
       readonly kind: 'BoardsPolled'
       readonly result: Result<AppError, readonly Board[]>
     }
+  /** The site's background images came back. */
+  | {
+      readonly kind: 'ImagesLoaded'
+      readonly result: Result<AppError, readonly BackgroundImage[]>
+    }
   /** A failure the runtime caught outside an effect's own error handling. */
   | { readonly kind: 'Failed'; readonly error: AppError }
 
@@ -512,6 +538,20 @@ const keepOpen = (
     ? null
     : card
 
+/** What a screen hands on to the next one: the user, polling and the images. */
+type Carried = Polling & Backgrounds & { readonly user: Member }
+
+/** `patch` without a `background` equal to `current`: picking the board's own background sends nothing. */
+const changedBackground = (patch: BoardPatch, current: Board): BoardPatch => {
+  if (
+    patch.background === undefined ||
+    !sameBackground(patch.background, current.background)
+  )
+    return patch
+  const { background: _same, ...rest } = patch
+  return rest
+}
+
 /** No poll in flight and no failures, seen from a tab that is `visible`. */
 const idle = (visible: boolean): Polling => ({
   visible,
@@ -574,19 +614,31 @@ export const appProgram = (env: AppEnv): AppProgram => {
     (result): Msg => ({ kind: 'DueCounted', result }),
     myCards(env)
   )
+  const readImages: Cmd<Msg> = Task.attempt(
+    (result): Msg => ({ kind: 'ImagesLoaded', result }),
+    loadImages(env)
+  )
+
+  /** `model` reading the images, unless a read is already in flight. */
+  const withImages = <M extends Model>(model: M): [M, Cmd<Msg>] =>
+    model.loadingImages
+      ? [model, none]
+      : [{ ...model, loadingImages: true }, readImages]
 
   /**
    * The board list showing `boards`, entered from `from` with `cmd` to run;
-   * it counts the due cards at once.
+   * it counts the due cards at once, and reads the images unless `reread` is
+   * false (at startup, which has its own read).
    */
   const toBoards = (
-    from: Polling & { readonly user: Member },
+    from: Carried,
     boards: readonly Board[],
     busy: boolean,
     error: AppError | null,
-    cmd: Cmd<Msg>
-  ): [Model, Cmd<Msg>] => [
-    {
+    cmd: Cmd<Msg>,
+    reread = true
+  ): [Model, Cmd<Msg>] => {
+    const entered: BoardsScreen = {
       screen: 'boards',
       user: from.user,
       boards,
@@ -598,9 +650,12 @@ export const appProgram = (env: AppEnv): AppProgram => {
       visible: from.visible,
       polling: false,
       failures: from.failures,
-    },
-    Cmd.batch(cmd, countDue),
-  ]
+      images: from.images,
+      loadingImages: from.loadingImages,
+    }
+    const [model, imagesCmd] = reread ? withImages(entered) : [entered, none]
+    return [model, Cmd.batch(cmd, countDue, imagesCmd)]
+  }
 
   /** The board list, loading, as left from a board or My cards. */
   const backToBoards = (
@@ -609,9 +664,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
   ): [Model, Cmd<Msg>] => toBoards(model, [], true, error, loadBoards)
 
   /** My cards, loading, entered from `from`. */
-  const toMine = (
-    from: Polling & { readonly user: Member }
-  ): [Model, Cmd<Msg>] => [
+  const toMine = (from: Carried): [Model, Cmd<Msg>] => [
     {
       screen: 'mine',
       user: from.user,
@@ -623,6 +676,8 @@ export const appProgram = (env: AppEnv): AppProgram => {
       visible: from.visible,
       polling: false,
       failures: from.failures,
+      images: from.images,
+      loadingImages: from.loadingImages,
     },
     loadMine,
   ]
@@ -678,8 +733,17 @@ export const appProgram = (env: AppEnv): AppProgram => {
   }
 
   const init = (): [Model, Cmd<Msg>] => [
-    { screen: 'loading', visible: true, error: null },
-    Task.attempt((result): Msg => ({ kind: 'Started', result }), start(env)),
+    {
+      screen: 'loading',
+      visible: true,
+      error: null,
+      images: [],
+      loadingImages: true,
+    },
+    Cmd.batch(
+      Task.attempt((result): Msg => ({ kind: 'Started', result }), start(env)),
+      readImages
+    ),
   ]
 
   /**
@@ -687,7 +751,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
    * going to `back` and card `open`'s dialog open if it is shown.
    */
   const boardScreen = (
-    from: Polling & { readonly user: Member },
+    from: Carried,
     data: BoardData,
     back: BoardScreen['back'] = 'boards',
     open: CardId | null = null
@@ -709,6 +773,8 @@ export const appProgram = (env: AppEnv): AppProgram => {
     back,
     busy: false,
     error: null,
+    images: from.images,
+    loadingImages: from.loadingImages,
   })
 
   const update = (msg: Msg, model: Model): [Model, Cmd<Msg>] => {
@@ -718,11 +784,17 @@ export const appProgram = (env: AppEnv): AppProgram => {
         if (msg.result.kind === 'Err')
           return [{ ...model, error: msg.result.error }, none]
         return toBoards(
-          { user: msg.result.value.user, ...idle(model.visible) },
+          {
+            user: msg.result.value.user,
+            ...idle(model.visible),
+            images: model.images,
+            loadingImages: model.loadingImages,
+          },
           msg.result.value.boards,
           false,
           null,
-          none
+          none,
+          false
         )
 
       case 'BoardsLoaded':
@@ -886,7 +958,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
         return enqueue(model, {
           entity: 'board',
           id: model.data.board.id,
-          patch: trimmed(msg.patch),
+          patch: changedBackground(trimmed(msg.patch), model.data.board),
         })
 
       case 'ListEdited':
@@ -1071,6 +1143,7 @@ export const appProgram = (env: AppEnv): AppProgram => {
           openCard: null,
           removing: null,
         }
+        if (msg.panel === 'background') return withImages(opened)
         if (msg.panel !== 'members' || model.siteUsers !== null)
           return [opened, none]
         return [
@@ -1270,6 +1343,11 @@ export const appProgram = (env: AppEnv): AppProgram => {
           ? update({ kind: 'PollTick' }, polled)
           : [polled, none]
       }
+
+      case 'ImagesLoaded':
+        return msg.result.kind === 'Err'
+          ? [{ ...model, loadingImages: false }, none]
+          : [{ ...model, images: msg.result.value, loadingImages: false }, none]
 
       case 'Failed':
         return model.screen === 'loading'

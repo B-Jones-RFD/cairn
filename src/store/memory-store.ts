@@ -13,12 +13,20 @@
  * It enforces the same rules as `SharePointStore` (see `checks.ts`), and
  * applies a member removal, with its unassignments, all at once.
  *
+ * Background images are given when it is built (`images`); `backgrounds`
+ * returns the unarchived ones in library order.
+ *
  * Nothing persists: a reload starts empty.
  *
  * @module
  */
 
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
+import {
+  byImageTitle,
+  NO_BACKGROUND,
+  type BackgroundImage,
+} from '../domain/background.js'
 import {
   assignedCards,
   type Board,
@@ -37,6 +45,7 @@ import type {
 } from './board-store.port.js'
 import {
   checkAssignees,
+  checkBackground,
   checkDue,
   checkListOpen,
   checkMembers,
@@ -46,6 +55,9 @@ import {
   removedMembers,
   withoutPeople,
 } from './checks.js'
+
+/** A background image as {@link memoryStore} holds it: archived ones are left out of `backgrounds`. */
+export type MemoryImage = BackgroundImage & { readonly archived?: boolean }
 
 /** How to build a {@link memoryStore}. */
 export type MemoryStoreOptions = {
@@ -58,6 +70,10 @@ export type MemoryStoreOptions = {
   readonly users?: readonly Member[]
   /** Physical time in milliseconds. Defaults to `Date.now`. */
   readonly now?: () => number
+  /** The site's background images. Defaults to none. */
+  readonly images?: readonly MemoryImage[]
+  /** What `backgroundsLibraryUrl` returns. Defaults to `about:blank`. */
+  readonly libraryUrl?: string
 }
 
 type Result<A> = Either<StoreError, A>
@@ -94,7 +110,13 @@ export const memoryStore = ({
   user,
   users = [],
   now = Date.now,
+  images = [],
+  libraryUrl = 'about:blank',
 }: MemoryStoreOptions): BoardStore => {
+  const shownImages: readonly BackgroundImage[] = images
+    .filter((i) => i.archived !== true)
+    .map(({ archived: _archived, ...image }) => image)
+    .sort(byImageTitle)
   const everyone: readonly Member[] = [
     user,
     ...users.filter((u) => u.userId !== user.userId),
@@ -150,6 +172,10 @@ export const memoryStore = ({
   return {
     currentUser: () => defer(() => ok(user)),
 
+    backgrounds: () => defer(() => ok(shownImages)),
+
+    backgroundsLibraryUrl: () => libraryUrl,
+
     siteUsers: () => defer(() => ok(everyone)),
 
     listBoards: () =>
@@ -171,6 +197,7 @@ export const memoryStore = ({
             description,
             members: [user],
             archived: false,
+            background: NO_BACKGROUND,
             modified: stamp(),
             version: 1,
           }
@@ -230,6 +257,7 @@ export const memoryStore = ({
         board(id).bind((b) =>
           checkTitle(patch.title)
             .bind(() => checkMembers(patch.members))
+            .bind(() => checkBackground(patch.background))
             .map(() => {
               // Unassign removed members from the board's cards, archived ones included.
               const removed =
@@ -250,7 +278,13 @@ export const memoryStore = ({
                 }
               const updated: Board = {
                 ...b,
-                ...pick(patch, ['title', 'description', 'members', 'archived']),
+                ...pick(patch, [
+                  'title',
+                  'description',
+                  'members',
+                  'archived',
+                  'background',
+                ]),
                 modified: stamp(),
                 version: b.version + 1,
               }

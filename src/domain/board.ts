@@ -12,6 +12,7 @@
  */
 
 import type { Either } from '@b-jones-rfd/func-help'
+import type { Background } from './background.js'
 import type { BoardId, CardId, ListId, MemberId } from './ids.js'
 import { keyBetween, spreadKeys, type PositionError } from './position.js'
 
@@ -29,6 +30,8 @@ export type Board = {
   readonly description: string
   readonly members: readonly Member[]
   readonly archived: boolean
+  /** What the board shows behind its lists (see `background.ts`). New boards have none. */
+  readonly background: Background
   /** When the store last changed this board: a server ISO timestamp. */
   readonly modified: string
   /**

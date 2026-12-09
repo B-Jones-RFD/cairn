@@ -13,10 +13,12 @@ import { Input } from '@/app/components/ui/input'
 import { Label } from '@/app/components/ui/label'
 import type { SetupReport } from '@/sharepoint/setup'
 import { canConfirmDelete, type Model, type Msg } from '@/setup/program'
+import { countText } from '@/setup/views/ListReport'
 
 /**
- * Confirms sending the lists to the recycle bin. Lists each one with its item
- * count; the confirm button stays disabled until the site title is typed.
+ * Confirms sending the lists and the library to the recycle bin. Names each
+ * one with its item (or file) count; the confirm button stays disabled until
+ * the site title is typed.
  */
 export function DeleteDialog({
   model,
@@ -37,19 +39,16 @@ export function DeleteDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Delete cairn’s lists?</DialogTitle>
+          <DialogTitle>Delete cairn’s lists and library?</DialogTitle>
           <DialogDescription>
-            These lists, and every board, list and card in them, go to the
-            site’s recycle bin:
+            These lists and the backgrounds library, with every board, list,
+            card and image in them, go to the site’s recycle bin:
           </DialogDescription>
         </DialogHeader>
         <ul className='list-disc pl-5'>
           {present.map((l) => (
             <li key={l.key}>
-              {l.title} ·{' '}
-              {l.state === 'present'
-                ? `${l.itemCount} ${l.itemCount === 1 ? 'item' : 'items'}`
-                : ''}
+              {l.title} · {l.state === 'present' ? countText(l) : ''}
             </li>
           ))}
         </ul>

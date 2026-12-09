@@ -17,6 +17,7 @@
 
 import type { Either } from '@b-jones-rfd/func-help'
 import { Task } from '@b-jones-rfd/tea-set'
+import type { BackgroundImage } from '../domain/background.js'
 import {
   endOfList,
   endOfLists,
@@ -94,6 +95,12 @@ export const start = (env: AppEnv): Task<AppError, Start> =>
 /** List the boards. */
 export const listBoards = (env: AppEnv): Task<AppError, readonly Board[]> =>
   task(() => call(env.store.listBoards()))
+
+/** The site's background images, for the board backgrounds and the picker. */
+export const loadImages = (
+  env: AppEnv
+): Task<AppError, readonly BackgroundImage[]> =>
+  task(() => call(env.store.backgrounds()))
 
 /** The current user's shown cards on every board, for My cards and its count. */
 export const myCards = (env: AppEnv): Task<AppError, readonly AssignedCard[]> =>

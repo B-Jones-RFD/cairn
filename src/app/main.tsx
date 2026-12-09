@@ -7,8 +7,9 @@
  *   dev branch, so a production build carries neither.
  * - The theme starts first (`startWindowTheme`), outside the program.
  * - A production build runs on SharePoint: find the web the page is served
- *   from, open `SharePointStore` on it, and start. If cairn's lists don't
- *   exist, show the not-set-up screen with a link to the setup page instead.
+ *   from, open `SharePointStore` on it, and start. If cairn's lists, its
+ *   library or their fields are missing, show the not-set-up screen with a
+ *   link to the setup page instead.
  *
  * @module
  */
@@ -47,6 +48,7 @@ const fail = (text: string) =>
   )
 
 const run = (env: AppEnv) => {
+  const libraryUrl = env.store.backgroundsLibraryUrl()
   let running: Running<Msg> | null = null
   running = element({
     program: {
@@ -55,7 +57,12 @@ const run = (env: AppEnv) => {
         document.title = pageTitle(model)
         root.render(
           <StrictMode>
-            <App model={model} dispatch={dispatch} theme={theme} />
+            <App
+              model={model}
+              dispatch={dispatch}
+              theme={theme}
+              libraryUrl={libraryUrl}
+            />
           </StrictMode>
         )
       },
@@ -89,7 +96,7 @@ const startDev = async (
     () => run({ store, today, page })
   )
 
-/** The not-set-up screen, for a site whose cairn lists are `missing`. */
+/** The not-set-up screen, for a site where `missing` (lists, the library, fields) are missing. */
 const showNotSetUp = (missing: readonly string[]) => {
   document.title = 'cairn isn’t set up'
   root.render(
@@ -131,8 +138,15 @@ const startSharePoint = async () => {
 // build removes (`import.meta.env.DEV` is replaced with `false`).
 ;(import.meta.env.DEV
   ? Promise.all([import('@/store/memory-store'), import('@/dev/seed')]).then(
-      ([{ memoryStore }, { devUser, devSiteUsers, seed }]) =>
-        startDev(memoryStore({ user: devUser, users: devSiteUsers }), seed)
+      ([{ memoryStore }, { devUser, devSiteUsers, devImages, seed }]) =>
+        startDev(
+          memoryStore({
+            user: devUser,
+            users: devSiteUsers,
+            images: devImages,
+          }),
+          seed
+        )
     )
   : startSharePoint()
 ).catch((error: unknown) => fail(message(error)))

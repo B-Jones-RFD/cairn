@@ -1,7 +1,8 @@
 /**
- * The SharePoint lists cairn keeps its boards in, and their fields, in one
- * place. The setup page creates them from {@link SCHEMA}; `SharePointStore` reads
- * and writes them through {@link LISTS}, {@link FIELDS} and {@link restName}.
+ * The SharePoint lists cairn keeps its boards in, the picture library its
+ * board backgrounds come from, and their fields, in one place. The setup page
+ * creates them from {@link SCHEMA}; `SharePointStore` reads and writes them
+ * through {@link LISTS}, {@link FIELDS} and {@link restName}.
  *
  * Every custom field's internal name starts with `Cairn`, so it can't clash
  * with a site column such as `DueDate` (a clash makes SharePoint quietly
@@ -17,8 +18,8 @@ import { Either } from '@b-jones-rfd/func-help'
 export type FieldKind =
   'Text' | 'Note' | 'Boolean' | 'Lookup' | 'User' | 'UserMulti'
 
-/** Which of cairn's lists. */
-export type ListKey = 'boards' | 'lists' | 'cards'
+/** Which of cairn's lists (or its library). */
+export type ListKey = 'boards' | 'lists' | 'cards' | 'backgrounds'
 
 /** One custom field on a list. */
 export type FieldDef = {
@@ -35,12 +36,20 @@ export type FieldDef = {
   readonly maxLength?: number
 }
 
-/** One of cairn's lists. */
+/**
+ * One of cairn's lists, or its library. A library is a list too, as far as
+ * REST is concerned; only its template differs.
+ */
 export type ListDef = {
   readonly key: ListKey
   /** The list's title, which is also how the REST API finds it. */
   readonly title: string
   readonly description: string
+  /**
+   * The SharePoint template it is created from: 100 for a generic list, 109
+   * for a Picture Library (which makes small copies of each JPG and PNG).
+   */
+  readonly baseTemplate: 100 | 109
   /** Its custom fields, in the order they are created. */
   readonly fields: readonly FieldDef[]
 }
@@ -99,6 +108,22 @@ const due: FieldDef = {
   maxLength: 10,
 }
 
+/** A board's background, as `image:<id>`, `color:<key>` or `''` (see `background.ts`). */
+const background = {
+  internalName: 'CairnBackground',
+  displayName: 'Background',
+  kind: 'Text',
+  maxLength: 64,
+} as const satisfies FieldDef
+
+/** Who to credit for a background image. */
+const credit = {
+  internalName: 'CairnCredit',
+  displayName: 'Credit',
+  kind: 'Text',
+  maxLength: 255,
+} as const satisfies FieldDef
+
 /**
  * Every custom field, by name, so code that reads and writes items (the
  * store) refers to a definition rather than a hand-written internal name.
@@ -114,6 +139,8 @@ export const FIELDS = {
   members,
   assignees,
   due,
+  background,
+  credit,
 } as const satisfies Readonly<Record<string, FieldDef>>
 
 /** Each of cairn's lists, by key. */
@@ -122,31 +149,47 @@ export const LISTS: Readonly<Record<ListKey, ListDef>> = {
     key: 'boards',
     title: 'CairnBoards',
     description: 'cairn boards.',
-    fields: [description, members, archived],
+    baseTemplate: 100,
+    fields: [description, members, archived, background],
   },
   lists: {
     key: 'lists',
     title: 'CairnLists',
     description: 'cairn lists: the columns on each board.',
+    baseTemplate: 100,
     fields: [board, position, archived],
   },
   cards: {
     key: 'cards',
     title: 'CairnCards',
     description: 'cairn cards.',
+    baseTemplate: 100,
     fields: [board, list, position, description, assignees, due, archived],
+  },
+  backgrounds: {
+    key: 'backgrounds',
+    title: 'CairnBackgrounds',
+    description:
+      'cairn board background images. Upload JPG or PNG images and give each a Title. Replacing a file clears its Title, so set it again.',
+    baseTemplate: 109,
+    fields: [credit, archived],
   },
 }
 
 /**
- * cairn's lists, in creation order: a lookup names its target list by id, so
- * each list comes after the lists its lookups point at. Delete in reverse.
+ * cairn's lists and library, in creation order: a lookup names its target
+ * list by id, so each list comes after the lists its lookups point at. The
+ * library has no lookups, so it comes last. Delete the lists in reverse.
  */
 export const SCHEMA: readonly ListDef[] = [
   LISTS.boards,
   LISTS.lists,
   LISTS.cards,
+  LISTS.backgrounds,
 ]
+
+/** Whether `def` is a library (a Picture Library) rather than a list. */
+export const isLibrary = (def: ListDef): boolean => def.baseTemplate === 109
 
 /**
  * The name a field has in REST item payloads. Lookup and person fields are

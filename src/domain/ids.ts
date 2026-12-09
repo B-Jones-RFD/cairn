@@ -31,3 +31,9 @@ export type MemberId = Brand<string, 'MemberId'>
 /** Normalize an email into a {@link MemberId}. */
 export const MemberId = (email: string): MemberId =>
   email.trim().toLowerCase() as MemberId
+
+/** An image in the site's backgrounds library: its item ID there. */
+export type ImageId = Brand<number, 'ImageId'>
+
+/** Brand a backgrounds-library item ID as an {@link ImageId}. */
+export const ImageId = (value: number): ImageId => value as ImageId

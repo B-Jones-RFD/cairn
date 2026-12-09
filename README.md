@@ -61,8 +61,8 @@ and 24: `pnpm install --frozen-lockfile`, then `pnpm format:check`, `pnpm typech
 
 ## Setting up a site
 
-cairn keeps its boards in three lists, `CairnBoards`, `CairnLists` and `CairnCards`. The setup page
-creates them.
+cairn keeps its boards in three lists, `CairnBoards`, `CairnLists` and `CairnCards`, and takes board
+background images from a Picture Library, `CairnBackgrounds`. The setup page creates them.
 
 1. Copy `.env.example` to `.env` and fill in the site and an account that can write to its Site Assets
    library. Node 22.18 or later.
@@ -74,12 +74,22 @@ creates them.
    type (the page reports it, and fixing it is manual).
 4. `pnpm build && pnpm deploy:sp app` (with npm: `npm run build && npm run deploy:sp app`) puts the app at `<site>/SiteAssets/cairn/index.aspx`.
 
-When the app starts it finds its site the same way as the setup page (below), checks the three lists
-exist and opens the boards. If any list is missing it says "cairn isn't set up on this site" and links to
-the setup page.
+When the app starts it finds its site the same way as the setup page (below), checks that the three lists,
+the library and their fields exist, and opens the boards. If anything is missing it says "cairn isn't set up
+on this site", names what's missing and links to the setup page. On a site set up before a new field or
+the library was added, deploy the setup page, run **Create missing**, then deploy the app.
 
-**Delete lists** sends the three lists, with everything in them, to the site's recycle bin. It asks for
-the site's title first.
+**Delete lists** sends the three lists, then the library, with everything in them, to the site's recycle
+bin. It asks for the site's title first.
+
+### Board backgrounds
+
+Anyone who can edit on the site adds images in SharePoint: upload a JPG or PNG to the **CairnBackgrounds**
+library and give it a Title. It shows up in a board's **Background** dialog the next time that opens (the
+dialog links to the library), with no deploy. Other file types are ignored. Replacing a file clears its
+Title, so set it again; until then the file name is shown. Set **Archived** on an image to retire it: boards
+using it go back to no background. Keep images reasonably small: every viewer downloads the full image, and
+the dialog marks any over 1 MB.
 
 The page finds its site from the path before `/SiteAssets/`; to point it at another, add
 `?web=/sites/other` to its address.

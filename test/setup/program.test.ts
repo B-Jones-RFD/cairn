@@ -71,6 +71,7 @@ describe('start', () => {
       'missing',
       'missing',
       'missing',
+      'missing',
     ])
     expect(canCreate(page.model)).toBe(true)
   })
@@ -101,7 +102,7 @@ describe('create', () => {
   it('runs, logs the steps, then shows a fresh report', async () => {
     const page = await open()
     await send(page, { kind: 'CreateRequested' })
-    expect(page.model.steps).toHaveLength(16)
+    expect(page.model.steps).toHaveLength(20)
     expect(page.model.steps[0]).toEqual({
       kind: 'list-created',
       list: 'CairnBoards',
@@ -166,7 +167,7 @@ describe('delete', () => {
       expect(canConfirmDelete(page.model)).toBe(false)
       await send(page, { kind: 'DeleteConfirmed' })
       expect(page.model.confirm).toEqual({ typed })
-      expect(page.site.lists).toHaveLength(3)
+      expect(page.site.lists).toHaveLength(4)
     }
 
     await send(page, { kind: 'DeleteTyped', text: 'Dev Site' })
@@ -183,6 +184,7 @@ describe('delete', () => {
       'CairnCards',
       'CairnLists',
       'CairnBoards',
+      'CairnBackgrounds',
     ])
     expect(page.site.lists).toEqual([])
     expect(report(page).lists.every((l) => l.state === 'missing')).toBe(true)
@@ -195,7 +197,7 @@ describe('delete', () => {
     await send(page, { kind: 'DeleteCancelled' })
     expect(page.model.confirm).toBe(null)
     await send(page, { kind: 'DeleteConfirmed' })
-    expect(page.site.lists).toHaveLength(3)
+    expect(page.site.lists).toHaveLength(4)
   })
 
   it('shows a failed recycle in the banner', async () => {

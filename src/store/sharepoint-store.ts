@@ -37,6 +37,13 @@
  * - `changesSince` looks 5 seconds behind the cursor ({@link OVERLAP_MS}), so
  *   it may repeat items the caller has seen, but never misses one stamped in
  *   the cursor's own second.
+ * - A board's `CairnBackground` is read with `parseBackground`, so a missing,
+ *   `null` or malformed value is none rather than a decode failure.
+ * - `backgrounds` reads the `CairnBackgrounds` Picture Library in one request
+ *   of up to {@link MAX_IMAGES} files, keeps JPG and PNG only, and builds
+ *   each image's URLs: the file's own (made absolute with the client's
+ *   origin) and the library's small and web-sized copies when SharePoint has
+ *   made them, all with `?v=<version>`.
  *
  * Every failure is a `StoreError` in a `Left`: a 404 on an item is
  * `not-found`, any other SharePoint, network or decode failure `unavailable`.
@@ -46,6 +53,16 @@
 
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import {
+  byImageTitle,
+  formatBackground,
+  imageTitle,
+  isImageType,
+  parseBackground,
+  withVersion,
+  type Background,
+  type BackgroundImage,
+} from '../domain/background.js'
+import {
   assignedCards,
   type AssignedCard,
   type Board,
@@ -54,7 +71,7 @@ import {
   type CardList,
   type Member,
 } from '../domain/board.js'
-import { BoardId, CardId, ListId, MemberId } from '../domain/ids.js'
+import { BoardId, CardId, ImageId, ListId, MemberId } from '../domain/ids.js'
 import {
   array,
   at,
@@ -70,6 +87,7 @@ import {
   optional,
   positionKey,
   string,
+  text,
   type Decoder,
   type DecodeError,
   type Obj,
@@ -85,6 +103,7 @@ import {
   restName,
   SCHEMA,
   type FieldDef,
+  type ListDef,
   type ListKey,
 } from '../sharepoint/schema.js'
 import type {
@@ -99,6 +118,7 @@ import type {
 } from './board-store.port.js'
 import {
   checkAssignees,
+  checkBackground,
   checkDue,
   checkListOpen,
   checkMembers,
@@ -112,8 +132,10 @@ import {
 /**
  * Why {@link openSharePointStore} couldn't open the store.
  *
- * - `not-set-up`: some of cairn's lists don't exist on the site; `missing`
- *   names them. The setup page creates them.
+ * - `not-set-up`: some of cairn's lists, its library or their fields don't
+ *   exist on the site; `missing` names them, a list or library by its title
+ *   (`CairnBackgrounds`) and a field as `<list title> › <display name>`
+ *   (`CairnBoards › Background`). The setup page creates them.
  * - `unavailable`: SharePoint couldn't be reached or answered with something
  *   unreadable.
  */
@@ -136,6 +158,9 @@ export const MY_CARDS_BOARDS_AT_ONCE = 4
 
 /** The most items SharePoint returns in one page. */
 const PAGE_SIZE = 5000
+
+/** The most files `backgrounds` reads from the library, in one request. */
+export const MAX_IMAGES = 500
 
 type Entity = 'board' | 'list' | 'card'
 
@@ -197,6 +222,10 @@ const timestamp: Decoder<string> = (input, path) =>
 /** A note field: `null` (never set) reads as `''`. */
 const note: Decoder<string> = (input, path) =>
   input === null ? ok('') : string(input, path)
+
+/** A board's background: anything that doesn't parse, `null` included, reads as none. */
+const backgroundField: Decoder<Background> = (input) =>
+  ok(parseBackground(typeof input === 'string' ? input : null))
 
 /** A due date: `null` or `''` reads as no date. */
 const dueDate: Decoder<string | null> = (input, path) =>
@@ -304,6 +333,7 @@ const boardDecoder: Decoder<Board> = (input, path) =>
       field(o, rest(FIELDS.description), note, path),
       peopleOf(o, FIELDS.members, path),
       field(o, rest(FIELDS.archived), boolean, path),
+      field(o, rest(FIELDS.background), backgroundField, path),
       field(o, 'Modified', timestamp, path),
       field(o, VERSION, itemVersion, path),
     ]).map(
@@ -313,6 +343,7 @@ const boardDecoder: Decoder<Board> = (input, path) =>
         description,
         members,
         archived,
+        background,
         modified,
         version,
       ]): Board => ({
@@ -321,6 +352,7 @@ const boardDecoder: Decoder<Board> = (input, path) =>
         description,
         members,
         archived,
+        background,
         modified,
         version,
       })
@@ -423,17 +455,126 @@ const siteUsersDecoder: Decoder<readonly Member[]> = (input, path) =>
 const createdId: Decoder<number> = (input, path) =>
   object(input, path).bind((o) => field(o, 'Id', count, path))
 
-const listTitles: Decoder<readonly string[]> = (input, path) =>
+/** `{ value: [{ <key>: string }, …] }`: each item's `key`. */
+const stringsOf =
+  (key: string): Decoder<readonly string[]> =>
+  (input, path) =>
+    object(input, path).bind((o) =>
+      field(
+        o,
+        'value',
+        array((item, p) =>
+          object(item, p).bind((x) => field(x, key, string, p))
+        ),
+        path
+      )
+    )
+
+const listTitles = stringsOf('Title')
+const fieldNames = stringsOf('InternalName')
+
+/**
+ * A byte count. SharePoint sends `File/Length` as a numeric string
+ * (`"30627"`); a number is accepted too.
+ */
+const byteCount: Decoder<number> = (input, path) =>
+  typeof input === 'string' && /^[0-9]+$/.test(input)
+    ? count(Number(input), path)
+    : count(input, path)
+
+/** One file of the backgrounds library, as REST sends it. */
+type LibraryFile = {
+  readonly id: ImageId
+  readonly title: string
+  /** Server-relative, not encoded: `/sites/dev/CairnBackgrounds/harbour.jpg`. */
+  readonly fileRef: string
+  readonly fileName: string
+  /** The extension, without the dot: `jpg`, `PNG`… */
+  readonly type: string
+  readonly bytes: number
+  readonly version: number
+  readonly credit: string
+  /** Whether the library has made the small and web-sized copies. */
+  readonly thumbnails: boolean
+  /** The small copy's absolute, encoded URL. */
+  readonly thumbUrl: string | null
+  /** The web-sized copy's absolute, encoded URL. */
+  readonly webImgUrl: string | null
+}
+
+const libraryFile: Decoder<LibraryFile> = (input, path) =>
   object(input, path).bind((o) =>
-    field(
-      o,
-      'value',
-      array((item, p) =>
-        object(item, p).bind((x) => field(x, 'Title', string, p))
+    Either.sequence([
+      field(o, 'Id', id(ImageId), path),
+      field(o, 'Title', note, path),
+      field(o, 'FileRef', text, path),
+      field(o, 'FileLeafRef', string, path),
+      field(o, 'File_x0020_Type', note, path),
+      field(o, 'File', object, path).bind((file) =>
+        field(file, 'Length', byteCount, at(path, 'File'))
       ),
-      path
+      field(o, VERSION, itemVersion, path),
+      field(o, rest(FIELDS.credit), note, path),
+      field(o, 'ThumbnailExists', optional(nullable(boolean)), path),
+      field(o, 'EncodedAbsThumbnailUrl', optional(nullable(string)), path),
+      field(o, 'EncodedAbsWebImgUrl', optional(nullable(string)), path),
+    ]).map(
+      ([
+        imageId,
+        title,
+        fileRef,
+        fileName,
+        type,
+        bytes,
+        version,
+        credit,
+        thumbnails,
+        thumbUrl,
+        webImgUrl,
+      ]): LibraryFile => ({
+        id: imageId,
+        title,
+        fileRef,
+        fileName,
+        type,
+        bytes,
+        version,
+        credit: credit.trim(),
+        thumbnails: thumbnails === true,
+        thumbUrl: thumbUrl ?? null,
+        webImgUrl: webImgUrl ?? null,
+      })
     )
   )
+
+const libraryFiles: Decoder<readonly LibraryFile[]> = (input, path) =>
+  object(input, path).bind((o) => field(o, 'value', array(libraryFile), path))
+
+/** A server-relative path with each segment URI-encoded. */
+const encodePath = (p: string): string =>
+  p.split('/').map(encodeURIComponent).join('/')
+
+/**
+ * `file` as the app shows it, with every URL absolute and carrying
+ * `?v=<version>`. Without the library's copies (`thumbnails` false, or a URL
+ * missing), the small and picker URLs are the full image.
+ */
+const toImage = (file: LibraryFile, origin: string): BackgroundImage => {
+  const v = (url: string) => withVersion(url, file.version)
+  const url = v(`${origin}${encodePath(file.fileRef)}`)
+  const copy = (copyUrl: string | null) =>
+    file.thumbnails && copyUrl !== null && copyUrl !== '' ? v(copyUrl) : url
+  return {
+    id: file.id,
+    title: imageTitle(file.title, file.fileName),
+    url,
+    thumbUrl: copy(file.thumbUrl),
+    pickerUrl: copy(file.webImgUrl),
+    credit: file.credit,
+    bytes: file.bytes,
+    version: file.version,
+  }
+}
 
 // --- Queries ----------------------------------------------------------------
 
@@ -443,8 +584,11 @@ const personSelect = (f: FieldDef): string[] =>
 
 type Shape = { readonly select: readonly string[]; readonly expand?: string }
 
+/** The lists boards, lists and cards are items in (not the backgrounds library). */
+type ItemList = Exclude<ListKey, 'backgrounds'>
+
 /** What each list's items are read with. */
-const SHAPE: Readonly<Record<ListKey, Shape>> = {
+const SHAPE: Readonly<Record<ItemList, Shape>> = {
   boards: {
     select: [
       'Id',
@@ -452,6 +596,7 @@ const SHAPE: Readonly<Record<ListKey, Shape>> = {
       rest(FIELDS.description),
       ...personSelect(FIELDS.members),
       rest(FIELDS.archived),
+      rest(FIELDS.background),
       'Modified',
       VERSION,
     ],
@@ -498,7 +643,7 @@ const query = (params: Readonly<Record<string, string | undefined>>): string =>
     )
     .join('&')
 
-const shapeQuery = (key: ListKey, extra: Record<string, string> = {}) =>
+const shapeQuery = (key: ItemList, extra: Record<string, string> = {}) =>
   query({
     $select: SHAPE[key].select.join(','),
     $expand: SHAPE[key].expand,
@@ -554,6 +699,29 @@ const SITE_USERS = `_api/web/siteusers?${query({
 
 const titleFilter = SCHEMA.map((l) => `Title eq '${l.title}'`).join(' or ')
 
+/**
+ * The library's files that aren't archived (`FSObjType eq 0` leaves out
+ * folders), with what {@link libraryFile} reads, in one request.
+ */
+const BACKGROUNDS = `${itemsPath('backgrounds')}?${query({
+  $select: [
+    'Id',
+    'Title',
+    'FileRef',
+    'FileLeafRef',
+    'File_x0020_Type',
+    'File/Length',
+    VERSION,
+    rest(FIELDS.credit),
+    'ThumbnailExists',
+    'EncodedAbsThumbnailUrl',
+    'EncodedAbsWebImgUrl',
+  ].join(','),
+  $expand: 'File',
+  $filter: `FSObjType eq 0 and ${rest(FIELDS.archived)} ne 1`,
+  $top: String(MAX_IMAGES),
+})}`
+
 const newest = (stamps: readonly string[], fallback: string): string =>
   stamps.reduce(
     (max, s) => (Date.parse(s) > Date.parse(max) ? s : max),
@@ -572,6 +740,8 @@ const boardFields = (patch: BoardPatch): Fields => {
   if (patch.members !== undefined)
     out[rest(FIELDS.members)] = patch.members.map((m) => m.userId)
   if (patch.archived !== undefined) out[rest(FIELDS.archived)] = patch.archived
+  if (patch.background !== undefined)
+    out[rest(FIELDS.background)] = formatBackground(patch.background)
   return out
 }
 
@@ -628,7 +798,7 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
   /** Every item of list `key` matching `filter`, following `odata.nextLink`. */
   const readAll = async <A>(
-    key: ListKey,
+    key: ItemList,
     decoder: Decoder<A>,
     filter?: string
   ): Promise<A[]> => {
@@ -655,7 +825,7 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
   /** Item `itemId` of list `key`; a 404 is `not-found` for `entity`. */
   const readItem = async <A>(
-    key: ListKey,
+    key: ItemList,
     entity: Entity,
     itemId: number,
     decoder: Decoder<A>
@@ -676,12 +846,12 @@ const sharePointStore = (client: SpClient): BoardStore => {
     readItem('cards', 'card', cardId, cardDecoder)
 
   /** Create an item in list `key`; its new item ID. */
-  const create = async (key: ListKey, fields: Fields): Promise<number> =>
+  const create = async (key: ItemList, fields: Fields): Promise<number> =>
     decode(await post(itemsPath(key), fields, null), createdId)
 
   /** `MERGE` `fields` into item `itemId` of list `key`. */
   const merge = async (
-    key: ListKey,
+    key: ItemList,
     entity: Entity,
     itemId: number,
     fields: Fields
@@ -705,9 +875,9 @@ const sharePointStore = (client: SpClient): BoardStore => {
     return list
   }
 
-  const entityTypes = new Map<ListKey, string>()
+  const entityTypes = new Map<ItemList, string>()
   /** List `key`'s `ListItemEntityTypeFullName`, read once and then cached. */
-  const entityType = async (key: ListKey): Promise<string> => {
+  const entityType = async (key: ItemList): Promise<string> => {
     const known = entityTypes.get(key)
     if (known !== undefined) return known
     const type = decode(await get(entityTypePath(key), null), entityTypeDecoder)
@@ -784,6 +954,17 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
   return {
     currentUser: () => guard(currentUser),
+
+    backgrounds: () =>
+      guard(async () =>
+        decode(await get(BACKGROUNDS, null), libraryFiles)
+          .filter((file) => isImageType(file.type))
+          .map((file) => toImage(file, client.origin))
+          .sort(byImageTitle)
+      ),
+
+    backgroundsLibraryUrl: () =>
+      `${client.origin}${encodePath(`${client.webUrl}/${LISTS.backgrounds.title}`)}`,
 
     siteUsers: () =>
       guard(async () =>
@@ -881,7 +1062,11 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
     updateBoard: (boardId, patch) =>
       guard(async () => {
-        must(checkTitle(patch.title).bind(() => checkMembers(patch.members)))
+        must(
+          checkTitle(patch.title)
+            .bind(() => checkMembers(patch.members))
+            .bind(() => checkBackground(patch.background))
+        )
         if (patch.members !== undefined) {
           const removed = removedMembers(
             (await readBoard(boardId)).members,
@@ -1040,35 +1225,59 @@ const sharePointStore = (client: SpClient): BoardStore => {
   }
 }
 
+/** Carries an {@link OpenError} out of {@link openSharePointStore}'s checks. */
+class OpenStop {
+  constructor(readonly error: OpenError) {}
+}
+
+/** `list`'s fields, by internal name. */
+const fieldsPath = (list: ListDef): string =>
+  `_api/web/lists/getbytitle('${list.title}')/fields?${query({ $select: 'InternalName' })}`
+
 /**
- * Open the store on the client's web: check that cairn's three lists exist
- * (by title), then return the store. `not-set-up` names the lists that are
- * missing. It doesn't check fields: that's the setup page's job, and a broken
- * field shows up later as an `unavailable` decode failure.
+ * Open the store on the client's web: check that cairn's lists and library
+ * exist (by title) and have every `Cairn` field the store reads and writes
+ * (by internal name), then return the store. `not-set-up` names what is
+ * missing, in schema order: a list or library by its title, a field as
+ * `<list title> › <display name>`. Field types aren't checked: that's the
+ * setup page's job, and a wrong one shows up later as an `unavailable`
+ * decode failure.
  */
 export const openSharePointStore = (
   client: SpClient
 ): AsyncIO<Either<OpenError, BoardStore>> =>
   AsyncIO.from(async () => {
-    const unavailable = (e: SpError): OpenError => ({
-      kind: 'unavailable',
-      message: describeSp(e),
-    })
-    const found = (
-      await client
-        .get(
-          `_api/web/lists?${query({ $select: 'Title', $filter: titleFilter })}`
+    const read = async <A>(path: string, decoder: Decoder<A>): Promise<A> =>
+      (await client.get(path).run())
+        .bind((body) => decodeWith(body, decoder))
+        .fold(
+          (e) => {
+            throw new OpenStop({ kind: 'unavailable', message: describeSp(e) })
+          },
+          (value) => value
         )
-        .run()
-    )
-      .bind((body) => decodeWith(body, listTitles))
-      .mapLeft(unavailable)
-    return found.bind((titles) => {
-      const missing = SCHEMA.map((l) => l.title).filter(
-        (t) => !titles.includes(t)
+    try {
+      const titles = await read(
+        `_api/web/lists?${query({ $select: 'Title', $filter: titleFilter })}`,
+        listTitles
       )
+      const missing = (
+        await Promise.all(
+          SCHEMA.map(async (list): Promise<readonly string[]> => {
+            if (!titles.includes(list.title)) return [list.title]
+            const names = await read(fieldsPath(list), fieldNames)
+            return list.fields
+              .filter((f) => !names.includes(f.internalName))
+              .map((f) => `${list.title} › ${f.displayName}`)
+          })
+        )
+      ).flat()
       return missing.length > 0
         ? Either.left<OpenError, BoardStore>({ kind: 'not-set-up', missing })
         : Either.right<BoardStore, OpenError>(sharePointStore(client))
-    })
+    } catch (error) {
+      if (error instanceof OpenStop)
+        return Either.left<OpenError, BoardStore>(error.error)
+      throw error
+    }
   })

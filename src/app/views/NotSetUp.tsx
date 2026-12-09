@@ -1,14 +1,17 @@
 /**
- * What the app shows when it starts on a site whose cairn lists don't exist:
- * which lists are missing and a link to the setup page, which is deployed
- * beside the app (`SiteAssets/cairn-setup`).
+ * What the app shows when it starts on a site where cairn isn't (fully) set
+ * up: which lists, library or fields are missing, and a link to the setup
+ * page, which is deployed beside the app (`SiteAssets/cairn-setup`).
  *
  * @module
  */
 
 import { CairnMark } from '@/app/components/CairnMark'
 
-/** The not-set-up screen. `setupHref` is the setup page's address. */
+/**
+ * The not-set-up screen. `missing` names lists and the library by title and
+ * fields as `<list> › <field>`; `setupHref` is the setup page's address.
+ */
 export function NotSetUp({
   missing,
   setupHref,
@@ -25,7 +28,7 @@ export function NotSetUp({
         </h1>
       </div>
       <p>
-        These lists are missing:{' '}
+        These are missing:{' '}
         {missing.map((title, i) => (
           <span key={title}>
             {i > 0 ? ', ' : ''}
@@ -38,8 +41,8 @@ export function NotSetUp({
         <a className='underline' href={setupHref}>
           Open the setup page
         </a>{' '}
-        to create them. Setting cairn up needs permission to manage lists on the
-        site.
+        and press <strong>Create missing</strong>. Setting cairn up needs
+        permission to manage lists on the site.
       </p>
     </main>
   )

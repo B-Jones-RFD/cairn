@@ -19,10 +19,12 @@ import {
   ArrowLeftIcon,
   EllipsisIcon,
   GripVerticalIcon,
+  ImageIcon,
   UsersIcon,
 } from 'lucide-react'
 import { useState } from 'react'
 
+import { colorClass, cssUrl } from '@/app/backgrounds'
 import { CairnMark } from '@/app/components/CairnMark'
 import { Button } from '@/app/components/ui/button'
 import {
@@ -34,6 +36,7 @@ import {
 import type { BoardScreen, Msg } from '@/app/program'
 import { ArchiveBoardDialog } from '@/app/views/ArchiveBoardDialog'
 import { ArchivedPanel } from '@/app/views/ArchivedPanel'
+import { BackgroundDialog } from '@/app/views/BackgroundDialog'
 import { CardDialog } from '@/app/views/CardDialog'
 import { CardPreview, CardTile } from '@/app/views/CardTile'
 import { InlineText } from '@/app/views/InlineText'
@@ -45,6 +48,7 @@ import {
   listKey,
   useBoardDnd,
 } from '@/app/views/useBoardDnd'
+import { resolveBackground, type ResolvedBackground } from '@/domain/background'
 import {
   cardsInList,
   visibleLists,
@@ -53,20 +57,28 @@ import {
 } from '@/domain/board'
 
 /**
- * One board: its header (title, description, members, archived items,
- * archiving the board), its lists and cards, and whichever dialog is open.
- * Cards and lists drag to reorder (cards also between lists), except while
- * the board is busy or a dialog is open.
+ * One board: its background, its header (title, description, background,
+ * members, archived items, archiving the board), its lists and cards, and
+ * whichever dialog is open. Cards and lists drag to reorder (cards also
+ * between lists), except while the board is busy or a dialog is open. Over
+ * an image, the lists and the add-list box sit on translucent, blurred
+ * panels; the header stays on the image, its title and description given a
+ * glow in the page colour (and the image is dimmed in Dark) so they read.
  */
 export function BoardView({
   model,
+  libraryUrl,
   dispatch,
 }: {
   model: BoardScreen
+  /** The backgrounds library's page, for the background dialog's link. */
+  libraryUrl: string
   dispatch: Dispatch<Msg>
 }) {
   const { data, busy, today } = model
   const { board } = data
+  const backdrop = resolveBackground(board.background, model.images)
+  const onImage = backdrop.kind === 'image'
   const saving = model.saving.length > 0
   const [confirming, setConfirming] = useState(false)
   const openCard =
@@ -84,6 +96,7 @@ export function BoardView({
 
   return (
     <div className='flex h-full flex-col gap-4'>
+      <BoardBackdrop backdrop={backdrop} />
       <header className='flex items-start gap-3'>
         <Button
           variant='ghost'
@@ -96,7 +109,13 @@ export function BoardView({
         >
           <ArrowLeftIcon />
         </Button>
-        <div className='flex min-w-0 flex-1 flex-col items-start gap-0.5'>
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 flex-col items-start gap-0.5',
+            onImage &&
+              '[text-shadow:0_0_2px_var(--background),0_0_8px_var(--background)]'
+          )}
+        >
           <div className='flex max-w-full items-center gap-2'>
             <CairnMark className='size-6' />
             <InlineText
@@ -126,6 +145,15 @@ export function BoardView({
           />
         </div>
         <div className='flex items-center gap-1'>
+          <Button
+            variant='outline'
+            onClick={() =>
+              dispatch({ kind: 'PanelOpened', panel: 'background' })
+            }
+          >
+            <ImageIcon data-icon='inline-start' />
+            Background
+          </Button>
           <Button
             variant='outline'
             onClick={() => dispatch({ kind: 'PanelOpened', panel: 'members' })}
@@ -166,11 +194,17 @@ export function BoardView({
                 today={today}
                 busy={busy}
                 locked={locked}
+                onImage={onImage}
                 dispatch={dispatch}
               />
             ))}
           </SortableContext>
-          <section className='w-72 shrink-0 rounded-xl border border-dashed p-3'>
+          <section
+            className={cn(
+              'w-72 shrink-0 rounded-xl border border-dashed p-3',
+              onImage && 'bg-background/80 backdrop-blur'
+            )}
+          >
             <TextForm
               placeholder='List title'
               label='Add list'
@@ -209,6 +243,16 @@ export function BoardView({
           dispatch={dispatch}
         />
       ) : null}
+      {model.panel === 'background' ? (
+        <BackgroundDialog
+          board={board}
+          images={model.images}
+          loadingImages={model.loadingImages}
+          libraryUrl={libraryUrl}
+          busy={busy}
+          dispatch={dispatch}
+        />
+      ) : null}
       {model.panel === 'archived' ? (
         <ArchivedPanel data={data} busy={busy} dispatch={dispatch} />
       ) : null}
@@ -228,6 +272,36 @@ export function BoardView({
 }
 
 /**
+ * What the board shows behind everything: a layer fixed to the whole window
+ * (under `<main>`'s padding too), painted with the image (dimmed in Dark) or
+ * the colour, or nothing. It sits at `-z-10`, under the page's content but
+ * over the page background, which is painted on the canvas.
+ */
+function BoardBackdrop({ backdrop }: { backdrop: ResolvedBackground }) {
+  switch (backdrop.kind) {
+    case 'none':
+      return null
+    case 'color':
+      return (
+        <div
+          aria-hidden
+          className={cn('fixed inset-0 -z-10', colorClass(backdrop.key))}
+        />
+      )
+    case 'image':
+      return (
+        <div
+          aria-hidden
+          className='fixed inset-0 -z-10 bg-cover bg-center'
+          style={{ backgroundImage: cssUrl(backdrop.image.url) }}
+        >
+          <div className='absolute inset-0 dark:bg-black/40' />
+        </div>
+      )
+  }
+}
+
+/**
  * A list on the board: its header, its cards and the add-card form. The list
  * drags by its header; its card area takes dropped cards, even when empty.
  */
@@ -237,6 +311,7 @@ function ListColumn({
   today,
   busy,
   locked,
+  onImage,
   dispatch,
 }: {
   list: CardList
@@ -246,6 +321,8 @@ function ListColumn({
   busy: boolean
   /** No dragging: the board is busy or a dialog is open. */
   locked: boolean
+  /** The board has an image behind it: use a translucent, blurred panel. */
+  onImage: boolean
   dispatch: Dispatch<Msg>
 }) {
   const {
@@ -270,7 +347,8 @@ function ListColumn({
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        'flex w-72 shrink-0 flex-col gap-2 rounded-xl bg-muted p-3',
+        'flex w-72 shrink-0 flex-col gap-2 rounded-xl p-3',
+        onImage ? 'bg-muted/90 backdrop-blur-sm' : 'bg-muted',
         isDragging && 'opacity-40'
       )}
     >

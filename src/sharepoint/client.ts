@@ -85,6 +85,12 @@ export type BatchMerge = {
 export type SpClient = {
   /** The web's server-relative URL, `''` for the root web. */
   readonly webUrl: string
+  /**
+   * The page's origin, such as `https://sp.example.com`, with no trailing
+   * `/`: with {@link webUrl} or a server-relative file URL it makes an
+   * absolute address.
+   */
+  readonly origin: string
   readonly get: (path: string) => SpResult<unknown>
   /** A write. The request digest is fetched and refreshed as needed. */
   readonly post: (
@@ -377,6 +383,7 @@ const decodeDigest = (input: unknown, path: string) =>
  */
 export const createClient = (env: ClientEnv, webUrl: string): SpClient => {
   const web = trimWeb(webUrl)
+  const origin = env.origin.replace(/\/+$/, '')
   let digest: Digest | null = null
 
   const freshDigest = async (): Promise<Either<SpError, string>> => {
@@ -438,7 +445,7 @@ export const createClient = (env: ClientEnv, webUrl: string): SpClient => {
       const id = `${env.now().toString(36)}_${++batches}`
       const batchId = `batch_${id}`
       const body = batchBody(
-        `${env.origin.replace(/\/+$/, '')}${web}`,
+        `${origin}${web}`,
         batchId,
         `changeset_${id}`,
         merges
@@ -465,5 +472,5 @@ export const createClient = (env: ClientEnv, webUrl: string): SpClient => {
         : left<void>(parseErrorBody(response.status, response.statusText, text))
     })
 
-  return { webUrl: web, get, post, batch }
+  return { webUrl: web, origin, get, post, batch }
 }

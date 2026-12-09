@@ -1,7 +1,8 @@
 import { AsyncIO, type Either } from '@b-jones-rfd/func-help'
 import { describe, expect, it } from 'vitest'
 import type { Member } from '../src/domain/board.js'
-import { BoardId, CardId, MemberId } from '../src/domain/ids.js'
+import { NO_BACKGROUND } from '../src/domain/background.js'
+import { BoardId, CardId, ImageId, MemberId } from '../src/domain/ids.js'
 import type { SpClient } from '../src/sharepoint/client.js'
 import { SCHEMA } from '../src/sharepoint/schema.js'
 import type {
@@ -14,21 +15,34 @@ import {
   openSharePointStore,
   type OpenError,
 } from '../src/store/sharepoint-store.js'
-import { boardStoreContract } from './board-store.contract.js'
 import {
+  boardStoreContract,
+  type ContractOptions,
+} from './board-store.contract.js'
+import {
+  addFile,
   ANN,
   BATCH,
   fakeSite,
+  type FakeList,
   type FakeSite,
   type FakeUser,
 } from './sharepoint/fake-site.js'
 
 const START = Date.UTC(2026, 11, 8, 12, 0, 0, 300)
 
-/** A fake site with cairn's three lists, on clock `now`. */
+/** A fake site with cairn's lists, its library and their fields, on clock `now`. */
 const cairnSite = (now: () => number = () => START): FakeSite => {
   const site = fakeSite({ now })
-  for (const list of SCHEMA) site.addList(list.title)
+  for (const def of SCHEMA) {
+    const list = site.addList(def.title, def.baseTemplate)
+    for (const f of def.fields)
+      list.fields.push({
+        InternalName: f.internalName,
+        TypeAsString: f.kind,
+        Indexed: f.indexed === true,
+      })
+  }
   return site
 }
 
@@ -119,30 +133,78 @@ const peopledSite = (now?: () => number): FakeSite => {
   return site
 }
 
-boardStoreContract('SharePointStore (stopped clock)', async () => {
+/** Put the contract's images into `site`'s library, as JPGs with ids 1, 2, … */
+const withImages = (site: FakeSite, options?: ContractOptions): FakeSite => {
+  const library = site.lists.find((l) => l.Title === 'CairnBackgrounds')
+  if (library === undefined) throw new Error('no library')
+  ;(options?.images ?? []).forEach((image, i) =>
+    addFile(site, library, {
+      name: `image-${i + 1}.jpg`,
+      title: image.title,
+      archived: image.archived ?? false,
+    })
+  )
+  return site
+}
+
+boardStoreContract('SharePointStore (stopped clock)', async (options) => {
   let t = START
-  const site = peopledSite(() => t)
+  const site = withImages(
+    peopledSite(() => t),
+    options
+  )
   return { store: await opened(site.client), tick: (ms) => void (t += ms) }
 })
 
-boardStoreContract('SharePointStore (ticking clock)', async () => {
+boardStoreContract('SharePointStore (ticking clock)', async (options) => {
   let t = START
-  const site = peopledSite(() => (t += 700))
+  const site = withImages(
+    peopledSite(() => (t += 700)),
+    options
+  )
   return { store: await opened(site.client), tick: (ms) => void (t += ms) }
 })
 
 describe('openSharePointStore', () => {
-  it('reports exactly the missing lists', async () => {
-    const site = fakeSite()
-    site.addList('CairnBoards')
+  it('reports exactly the missing lists and library', async () => {
+    const site = cairnSite()
+    site.lists.splice(1, 1)
+    site.lists.splice(2, 1)
     const result = await openSharePointStore(site.client).run()
     expect(leftOf(result)).toEqual({
       kind: 'not-set-up',
-      missing: ['CairnLists', 'CairnCards'],
+      missing: ['CairnLists', 'CairnBackgrounds'],
     })
   })
 
-  it('succeeds when all three lists exist', async () => {
+  it('names a missing field by list and display name', async () => {
+    const site = cairnSite()
+    const boards = site.lists.find((l) => l.Title === 'CairnBoards')
+    if (boards === undefined) throw new Error('no boards list')
+    boards.fields = boards.fields.filter(
+      (f) => f.InternalName !== 'CairnBackground'
+    )
+    site.lists.splice(3, 1)
+    const result = await openSharePointStore(site.client).run()
+    expect(leftOf(result)).toEqual({
+      kind: 'not-set-up',
+      missing: ['CairnBoards › Background', 'CairnBackgrounds'],
+    })
+  })
+
+  it('is unavailable when a list’s fields can’t be read', async () => {
+    const site = cairnSite()
+    site.failOn = {
+      fragment: "getbytitle('CairnCards')/fields",
+      error: { kind: 'network', message: 'offline' },
+    }
+    const error: OpenError = leftOf(
+      await openSharePointStore(site.client).run()
+    )
+    expect(error.kind).toBe('unavailable')
+  })
+
+  it('succeeds when every list, the library and their fields exist', async () => {
     const result = await openSharePointStore(cairnSite().client).run()
     expect(result.isRight()).toBe(true)
   })
@@ -776,5 +838,140 @@ describe('myCards', () => {
       error: { kind: 'network', message: 'offline' },
     }
     expect((await left(store.myCards())).kind).toBe('unavailable')
+  })
+})
+
+describe('board backgrounds', () => {
+  it('writes a background as text, reads it back, and reads anything malformed or missing as none', async () => {
+    const site = cairnSite()
+    const store = await opened(site.client)
+    const { board } = await boardWithCard(store)
+    expect(board.background).toEqual(NO_BACKGROUND)
+
+    const saved = await right(
+      store.updateBoard(board.id, {
+        background: { kind: 'image', id: ImageId(4) },
+      })
+    )
+    expect(site.writes[site.writes.length - 1]?.body).toEqual({
+      CairnBackground: 'image:4',
+    })
+    expect(saved.background).toEqual({ kind: 'image', id: ImageId(4) })
+
+    await right(store.updateBoard(board.id, { background: NO_BACKGROUND }))
+    expect(site.writes[site.writes.length - 1]?.body).toEqual({
+      CairnBackground: '',
+    })
+
+    for (const stored of ['photo:x', 'color:nope', null, 42]) {
+      item(site, 'CairnBoards', board.id)['CairnBackground'] = stored
+      expect((await right(store.loadBoard(board.id))).board.background).toEqual(
+        NO_BACKGROUND
+      )
+    }
+    delete item(site, 'CairnBoards', board.id)['CairnBackground']
+    expect((await right(store.listBoards()))[0]?.background).toEqual(
+      NO_BACKGROUND
+    )
+  })
+})
+
+describe('backgrounds', () => {
+  /** A site with the files `add` puts into its library, and its open store. */
+  const withFiles = async (
+    add: (library: FakeList, site: FakeSite) => void
+  ) => {
+    const site = cairnSite()
+    const library = site.lists.find((l) => l.Title === 'CairnBackgrounds')
+    if (library === undefined) throw new Error('no library')
+    add(library, site)
+    const { client, gets } = spied(site)
+    return { site, store: await opened(client), gets }
+  }
+
+  it('reads the library in one request of unarchived files', async () => {
+    const { store, gets } = await withFiles((library, site) => {
+      addFile(site, library, { name: 'a.jpg', title: 'A' })
+    })
+    gets.length = 0
+    await right(store.backgrounds())
+    expect(gets).toEqual([
+      "_api/web/lists/getbytitle('CairnBackgrounds')/items?$select=Id,Title,FileRef,FileLeafRef,File_x0020_Type,File/Length,owshiddenversion,CairnCredit,ThumbnailExists,EncodedAbsThumbnailUrl,EncodedAbsWebImgUrl&$expand=File&$filter=FSObjType eq 0 and CairnArchived ne 1&$top=500",
+    ])
+  })
+
+  it('builds absolute URLs with ?v=, using the copies when SharePoint has made them', async () => {
+    const { store } = await withFiles((library, site) => {
+      const harbour = addFile(site, library, {
+        name: 'harbour at dusk.jpg',
+        title: 'Harbour at dusk',
+        credit: ' Ann ',
+        length: '30627',
+      })
+      harbour.owshiddenversion = 3
+      addFile(site, library, {
+        name: 'plain.png',
+        title: 'Plain',
+        thumbnails: false,
+      })
+    })
+    expect(await right(store.backgrounds())).toEqual([
+      {
+        id: ImageId(1),
+        title: 'Harbour at dusk',
+        url: 'https://sp.example.com/sites/dev/CairnBackgrounds/harbour%20at%20dusk.jpg?v=3',
+        thumbUrl:
+          'https://sp.example.com/sites/dev/CairnBackgrounds/_t/harbour%20at%20dusk_jpg.jpg?v=3',
+        pickerUrl:
+          'https://sp.example.com/sites/dev/CairnBackgrounds/_w/harbour%20at%20dusk_jpg.jpg?v=3',
+        credit: 'Ann',
+        bytes: 30627,
+        version: 3,
+      },
+      {
+        id: ImageId(2),
+        title: 'Plain',
+        url: 'https://sp.example.com/sites/dev/CairnBackgrounds/plain.png?v=1',
+        thumbUrl:
+          'https://sp.example.com/sites/dev/CairnBackgrounds/plain.png?v=1',
+        pickerUrl:
+          'https://sp.example.com/sites/dev/CairnBackgrounds/plain.png?v=1',
+        credit: '',
+        bytes: 1000,
+        version: 1,
+      },
+    ])
+  })
+
+  it('keeps JPG and PNG in any case, ignores other types and archived files, and sorts by title', async () => {
+    const { store } = await withFiles((library, site) => {
+      addFile(site, library, { name: 'zebra.JPG', title: 'zebra' })
+      addFile(site, library, { name: 'drawing.svg', title: 'Drawing' })
+      addFile(site, library, { name: 'photo.webp', title: 'Photo' })
+      addFile(site, library, { name: 'notes.txt', title: 'Notes' })
+      addFile(site, library, { name: 'Apple.PNG', title: null })
+      addFile(site, library, { name: 'old.jpeg', title: 'Old', archived: true })
+      addFile(site, library, { name: 'banana.jpeg', title: '  ' })
+    })
+    const images = await right(store.backgrounds())
+    expect(images.map((i) => [i.id, i.title])).toEqual([
+      [ImageId(5), 'Apple'],
+      [ImageId(7), 'banana'],
+      [ImageId(1), 'zebra'],
+    ])
+  })
+
+  it('makes an unreadable file size unavailable, not a rejection', async () => {
+    const { store } = await withFiles((library, site) => {
+      addFile(site, library, { name: 'a.jpg', length: 'big' })
+    })
+    expect((await left(store.backgrounds())).kind).toBe('unavailable')
+  })
+
+  it('links to the library under the web', async () => {
+    const store = await opened(cairnSite().client)
+    expect(store.backgroundsLibraryUrl()).toBe(
+      'https://sp.example.com/sites/dev/CairnBackgrounds'
+    )
   })
 })

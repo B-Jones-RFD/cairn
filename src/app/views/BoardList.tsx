@@ -1,7 +1,9 @@
 import type { Dispatch } from '@b-jones-rfd/tea-set'
+import { cn } from 'cn'
 import { ChevronDownIcon, ChevronRightIcon, ListChecksIcon } from 'lucide-react'
 import { useState } from 'react'
 
+import { colorClass } from '@/app/backgrounds'
 import { CairnMark } from '@/app/components/CairnMark'
 import { Button } from '@/app/components/ui/button'
 import {
@@ -15,6 +17,11 @@ import type { Msg } from '@/app/program'
 import type { BrowserTheme } from '@/app/theme-dom'
 import { TextForm } from '@/app/views/TextForm'
 import { ThemeToggle } from '@/app/views/ThemeToggle'
+import {
+  resolveBackground,
+  type Background,
+  type BackgroundImage,
+} from '@/domain/background'
 import type { Board, Member } from '@/domain/board'
 
 /**
@@ -22,10 +29,12 @@ import type { Board, Member } from '@/domain/board'
  * are overdue or due soon ("3 due", left out when unknown or none), creating
  * a board, and an **Archived boards** section (collapsed at first) to restore
  * archived ones. The header shows the user's name and the theme button.
+ * Every board row starts with a thumbnail of its background.
  */
 export function BoardList({
   user,
   boards,
+  images,
   due,
   busy,
   dispatch,
@@ -33,6 +42,8 @@ export function BoardList({
 }: {
   user: Member
   boards: readonly Board[]
+  /** The site's background images, for the thumbnails. */
+  images: readonly BackgroundImage[]
   /** Overdue and due-soon cards assigned to `user`, or `null` when unknown. */
   due: number | null
   busy: boolean
@@ -84,13 +95,16 @@ export function BoardList({
               key={board.id}
               className='flex items-center justify-between gap-4 rounded-lg border p-3'
             >
-              <div className='min-w-0'>
-                <p className='font-medium'>{board.title}</p>
-                {board.description === '' ? null : (
-                  <p className='truncate text-xs text-muted-foreground'>
-                    {board.description}
-                  </p>
-                )}
+              <div className='flex min-w-0 items-center gap-3'>
+                <BoardThumb background={board.background} images={images} />
+                <div className='min-w-0'>
+                  <p className='font-medium'>{board.title}</p>
+                  {board.description === '' ? null : (
+                    <p className='truncate text-xs text-muted-foreground'>
+                      {board.description}
+                    </p>
+                  )}
+                </div>
               </div>
               <Button
                 disabled={busy}
@@ -142,9 +156,12 @@ export function BoardList({
                   key={board.id}
                   className='flex items-center justify-between gap-4 rounded-lg border border-dashed p-3'
                 >
-                  <p className='min-w-0 truncate text-muted-foreground'>
-                    {board.title}
-                  </p>
+                  <div className='flex min-w-0 items-center gap-3'>
+                    <BoardThumb background={board.background} images={images} />
+                    <p className='min-w-0 truncate text-muted-foreground'>
+                      {board.title}
+                    </p>
+                  </div>
                   <Button
                     variant='secondary'
                     disabled={busy}
@@ -161,5 +178,42 @@ export function BoardList({
         </section>
       )}
     </div>
+  )
+}
+
+/**
+ * A board's background, small: the image's small copy, the colour, or a
+ * plain muted box for none, so rows stay aligned. Decorative.
+ */
+function BoardThumb({
+  background,
+  images,
+}: {
+  background: Background
+  images: readonly BackgroundImage[]
+}) {
+  const shown = resolveBackground(background, images)
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'block h-10 w-16 shrink-0 overflow-hidden rounded-md ring-1 ring-foreground/10',
+        shown.kind === 'color'
+          ? colorClass(shown.key)
+          : shown.kind === 'none'
+            ? 'bg-muted'
+            : null
+      )}
+    >
+      {shown.kind === 'image' ? (
+        <img
+          src={shown.image.thumbUrl}
+          alt=''
+          loading='lazy'
+          decoding='async'
+          className='size-full object-cover'
+        />
+      ) : null}
+    </span>
   )
 }

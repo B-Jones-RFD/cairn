@@ -47,8 +47,8 @@ export function SetupPage({
             </p>
             <p className='text-muted-foreground'>
               {report.canManageLists
-                ? 'You can create and delete lists here.'
-                : 'You can’t create or delete lists here; ask a site owner.'}
+                ? 'You can create and delete lists and libraries here.'
+                : 'You can’t create or delete lists and libraries here; ask a site owner.'}
             </p>
           </section>
 

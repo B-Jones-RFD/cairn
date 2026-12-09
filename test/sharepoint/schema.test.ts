@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  FIELDS,
   fieldXml,
+  isLibrary,
+  LISTS,
   restName,
   SCHEMA,
   type FieldDef,
@@ -115,12 +118,32 @@ describe('fieldXml', () => {
 })
 
 describe('SCHEMA', () => {
-  it('has the three lists in creation order', () => {
-    expect(SCHEMA.map((l) => [l.key, l.title])).toEqual([
-      ['boards', 'CairnBoards'],
-      ['lists', 'CairnLists'],
-      ['cards', 'CairnCards'],
+  it('has the three lists, then the library, in creation order', () => {
+    expect(SCHEMA.map((l) => [l.key, l.title, l.baseTemplate])).toEqual([
+      ['boards', 'CairnBoards', 100],
+      ['lists', 'CairnLists', 100],
+      ['cards', 'CairnCards', 100],
+      ['backgrounds', 'CairnBackgrounds', 109],
     ])
+    expect(SCHEMA.filter(isLibrary).map((l) => l.key)).toEqual(['backgrounds'])
+  })
+
+  it('gives boards a 64-character Background text field', () => {
+    expect(LISTS.boards.fields).toContain(FIELDS.background)
+    expect(FIELDS.background).toEqual({
+      internalName: 'CairnBackground',
+      displayName: 'Background',
+      kind: 'Text',
+      maxLength: 64,
+    })
+  })
+
+  it('gives the backgrounds library Credit and Archived fields', () => {
+    expect(LISTS.backgrounds.fields).toEqual([FIELDS.credit, FIELDS.archived])
+    expect(FIELDS.credit).toMatchObject({
+      internalName: 'CairnCredit',
+      kind: 'Text',
+    })
   })
 
   it('prefixes every internal name with Cairn, unique per list', () => {

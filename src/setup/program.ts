@@ -74,7 +74,7 @@ export const canCreate = (model: Model): boolean =>
   model.report.canManageLists &&
   needsCreate(model.report)
 
-/** Whether Delete can be opened: some cairn list exists. */
+/** Whether Delete can be opened: some cairn list, or the library, exists. */
 export const canDelete = (model: Model): boolean =>
   !model.busy && model.report !== null && hasLists(model.report)
 

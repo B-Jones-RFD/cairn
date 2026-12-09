@@ -1,19 +1,24 @@
 /**
- * Sample data for `pnpm dev`: a signed-in person, the site's other users and a few boards, written
- * through the store port so every id, `modified` and `version` comes from the
- * store.
+ * Sample data for `pnpm dev`: a signed-in person, the site's other users, the
+ * site's background images and a few boards, written through the store port
+ * so every id, `modified` and `version` comes from the store.
+ *
+ * The images are small SVGs in `./backgrounds/` (dev fixtures, not company
+ * images). Only this module refers to them, and only the dev build imports
+ * it, so they stay out of `dist/app`.
  *
  * @module
  */
 
 import { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import type { Member } from '../domain/board.js'
-import { MemberId, type BoardId, type ListId } from '../domain/ids.js'
+import { ImageId, MemberId, type BoardId, type ListId } from '../domain/ids.js'
 import type {
   BoardStore,
   StoreError,
   StoreResult,
 } from '../store/board-store.port.js'
+import type { MemoryImage } from '../store/memory-store.js'
 
 /** The person `pnpm dev` signs in as. */
 export const devUser: Member = {
@@ -52,6 +57,66 @@ export const devSiteUsers: readonly Member[] = [
   },
 ]
 
+/** A dev image: `href` is the file's URL, which serves as all three of its URLs. */
+const devImage = (
+  id: number,
+  title: string,
+  href: string,
+  more: Partial<Pick<MemoryImage, 'credit' | 'bytes' | 'archived'>> = {}
+): MemoryImage => {
+  // No `?v=`: Vite inlines small files as `data:` URLs, where a query would
+  // become part of the SVG text and break it.
+  const url = href
+  return {
+    id: ImageId(id),
+    title,
+    url,
+    thumbUrl: url,
+    pickerUrl: url,
+    credit: more.credit ?? '',
+    bytes: more.bytes ?? 2_000,
+    version: 1,
+    ...(more.archived === undefined ? {} : { archived: more.archived }),
+  }
+}
+
+/**
+ * The site's background images in `pnpm dev`: pass them to `memoryStore` as
+ * `images`. One has a credit, one is marked large (its size is made up), and
+ * one is archived, so the picker leaves it out.
+ */
+export const devImages: readonly MemoryImage[] = [
+  devImage(
+    1,
+    'Harbour at dusk',
+    new URL('./backgrounds/dusk.svg', import.meta.url).href,
+    {
+      credit: 'cairn dev fixtures',
+    }
+  ),
+  devImage(
+    2,
+    'Meadow',
+    new URL('./backgrounds/meadow.svg', import.meta.url).href,
+    {
+      bytes: 2_400_000,
+    }
+  ),
+  devImage(
+    3,
+    'Contours',
+    new URL('./backgrounds/contours.svg', import.meta.url).href
+  ),
+  devImage(
+    4,
+    'Lagoon',
+    new URL('./backgrounds/lagoon.svg', import.meta.url).href,
+    {
+      archived: true,
+    }
+  ),
+]
+
 /** Carries a store error out of the seeding steps. */
 class Stop {
   constructor(readonly error: StoreError) {}
@@ -71,6 +136,8 @@ const step = async <A>(io: StoreResult<A>): Promise<A> =>
  * due later, assigned, archived) and a second member, plus an archived list;
  * an empty board; a board with one card assigned to you and no due date; and
  * an archived board that the board list keeps under **Archived boards**.
+ * Spring launch and the archived board have images from {@link devImages}
+ * as backgrounds, Office move a colour.
  * `today` (`YYYY-MM-DD`) dates the due-today card, so it is always due soon.
  */
 export const seed = (store: BoardStore, today: string): StoreResult<void> =>
@@ -83,7 +150,10 @@ export const seed = (store: BoardStore, today: string): StoreResult<void> =>
         })
       )
       await step(
-        store.updateBoard(launch.id, { members: [...launch.members, bo] })
+        store.updateBoard(launch.id, {
+          members: [...launch.members, bo],
+          background: { kind: 'image', id: ImageId(1) },
+        })
       )
       const addList = (boardId: BoardId, title: string, position: string) =>
         step(store.createList({ boardId, title, position }))
@@ -144,6 +214,11 @@ export const seed = (store: BoardStore, today: string): StoreResult<void> =>
       await step(store.createBoard({ title: 'Team admin' }))
 
       const office = await step(store.createBoard({ title: 'Office move' }))
+      await step(
+        store.updateBoard(office.id, {
+          background: { kind: 'color', key: 'teal' },
+        })
+      )
       const officeTodo = await addList(office.id, 'To do', 'V')
       const licence = await addCard(
         office.id,
@@ -154,7 +229,12 @@ export const seed = (store: BoardStore, today: string): StoreResult<void> =>
       await step(store.updateCard(licence.id, { assignees: [devUser] }))
 
       const old = await step(store.createBoard({ title: 'Winter planning' }))
-      await step(store.updateBoard(old.id, { archived: true }))
+      await step(
+        store.updateBoard(old.id, {
+          archived: true,
+          background: { kind: 'image', id: ImageId(3) },
+        })
+      )
       return Either.right<void, StoreError>(undefined)
     } catch (error) {
       if (error instanceof Stop)

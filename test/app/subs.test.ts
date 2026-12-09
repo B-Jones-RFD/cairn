@@ -1,4 +1,5 @@
 import { flattenSubs, type Teardown } from '@b-jones-rfd/tea-set'
+import { NO_BACKGROUND } from '../../src/domain/background.js'
 import { describe, expect, it } from 'vitest'
 import type { Model, Msg } from '../../src/app/program.js'
 import {
@@ -50,6 +51,7 @@ const theBoard: Board = {
   description: '',
   members: [ann],
   archived: false,
+  background: NO_BACKGROUND,
   modified: '2026-12-08T00:00:00.000Z',
   version: 1,
 }
@@ -66,6 +68,8 @@ const boards = (visible: boolean, failures = 0): Model => ({
   visible,
   polling: false,
   failures,
+  images: [],
+  loadingImages: false,
 })
 
 const board = (visible: boolean, failures = 0): Model => ({
@@ -86,6 +90,8 @@ const board = (visible: boolean, failures = 0): Model => ({
   visible,
   polling: false,
   failures,
+  images: [],
+  loadingImages: false,
 })
 
 const mine = (visible: boolean, failures = 0): Model => ({
@@ -99,6 +105,8 @@ const mine = (visible: boolean, failures = 0): Model => ({
   visible,
   polling: false,
   failures,
+  images: [],
+  loadingImages: false,
 })
 
 /** Each source's key and params. */
@@ -111,9 +119,15 @@ const sources = (model: Model) =>
 describe('subscriptions', () => {
   it('only watches visibility while loading or hidden', () => {
     const only = [['page/visibility', null]]
-    expect(sources({ screen: 'loading', visible: true, error: null })).toEqual(
-      only
-    )
+    expect(
+      sources({
+        screen: 'loading',
+        visible: true,
+        error: null,
+        images: [],
+        loadingImages: false,
+      })
+    ).toEqual(only)
     expect(sources(boards(false))).toEqual(only)
     expect(sources(mine(false))).toEqual(only)
     expect(sources(board(false))).toEqual(only)
