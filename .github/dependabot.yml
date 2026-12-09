@@ -1,0 +1,36 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    # cairn is a sandbox app, so updates arrive monthly in a few grouped pull
+    # requests rather than weekly one by one.
+    schedule:
+      interval: monthly
+    # Leave new releases a day to settle, as the npm packages do, so no pull
+    # request asks for a version that was pulled soon after publishing.
+    # Own packages are exempt, as in minimumReleaseAgeExclude.
+    cooldown:
+      default-days: 1
+      exclude:
+        - '@b-jones-rfd/*'
+    groups:
+      # Own packages first, so a release of one of them is its own pull request.
+      b-jones-rfd:
+        patterns:
+          - '@b-jones-rfd/*'
+      # Runtime dependencies ship in the SharePoint page.
+      runtime:
+        dependency-type: production
+      dev-dependencies:
+        dependency-type: development
+    ignore:
+      # Node type majors move with the Node versions in "engines" and CI.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
+      # TypeScript majors change compiler defaults/APIs; bump deliberately.
+      - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
