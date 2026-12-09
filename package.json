@@ -13,6 +13,7 @@
     "url": "https://github.com/B-Jones-RFD/cairn/issues"
   },
   "type": "module",
+  "packageManager": "pnpm@11.13.0",
   "engines": {
     "node": ">=22.18"
   },

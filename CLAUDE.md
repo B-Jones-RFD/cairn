@@ -29,6 +29,9 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
 4. When done, set the brief's `status` to `built`, list the commands to run (`pnpm format`,
    `pnpm test`, `pnpm typecheck`, and `pnpm build` when the app changed) and stop.
 
+CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and every pull request, on Node 22 and
+24: `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm build:setup`.
+
 ## Invariants (don't break these)
 
 - **One port, two adapters.** The app only sees `BoardStore` (`src/store/board-store.port.ts`).

@@ -1,5 +1,7 @@
 # cairn
 
+[![CI](https://github.com/B-Jones-RFD/cairn/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/B-Jones-RFD/cairn/actions/workflows/ci.yml)
+
 Task boards (Trello-style) in the browser. cairn is built to be hosted on an on-prem SharePoint
 Subscription Edition site, with SharePoint lists as the store: the built app is static files in the site's
 `SiteAssets/cairn/` folder, and it reads and writes the lists through SharePoint's REST API as the
@@ -49,6 +51,13 @@ npm works too: `npm install`, then `npm run <script>` for each (`npm run build:s
 `npm run deploy:sp setup`, …). Development uses pnpm, so only `pnpm-lock.yaml` is committed; every
 dependency in `package.json` is pinned to an exact version, so npm installs the same direct
 dependencies. When you change a dependency, keep it exact (no `^` or `~`).
+
+## Checks
+
+Every push to `main` and every pull request runs `.github/workflows/ci.yml` on GitHub Actions, on Node 22
+and 24: `pnpm install --frozen-lockfile`, then `pnpm format:check`, `pnpm typecheck`, `pnpm test`,
+`pnpm build` and `pnpm build:setup`, each as its own step. CI uses the pnpm version pinned in
+`packageManager`. It doesn't deploy: the SharePoint site isn't reachable from GitHub's runners.
 
 ## Setting up a site
 
