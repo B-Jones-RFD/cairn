@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
+import { themeHtml } from './theme-html.js'
 import { vendorGroups } from './vendor-chunks.js'
 
 // The setup page (`pnpm build:setup`): its own entry, `setup/index.html`, and
@@ -13,7 +14,7 @@ export default defineConfig({
   base: './',
   // `setup/public/`: the setup page's own copies of the favicon files.
   publicDir: 'public',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), themeHtml()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

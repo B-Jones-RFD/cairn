@@ -12,14 +12,16 @@ import {
   CardTitle,
 } from '@/app/components/ui/card'
 import type { Msg } from '@/app/program'
+import type { BrowserTheme } from '@/app/theme-dom'
 import { TextForm } from '@/app/views/TextForm'
+import { ThemeToggle } from '@/app/views/ThemeToggle'
 import type { Board, Member } from '@/domain/board'
 
 /**
  * The unarchived boards, a **My cards** button with how many of your cards
  * are overdue or due soon ("3 due", left out when unknown or none), creating
  * a board, and an **Archived boards** section (collapsed at first) to restore
- * archived ones.
+ * archived ones. The header shows the user's name and the theme button.
  */
 export function BoardList({
   user,
@@ -27,6 +29,7 @@ export function BoardList({
   due,
   busy,
   dispatch,
+  theme,
 }: {
   user: Member
   boards: readonly Board[]
@@ -34,6 +37,8 @@ export function BoardList({
   due: number | null
   busy: boolean
   dispatch: Dispatch<Msg>
+  /** The theme, for the theme button. */
+  theme: BrowserTheme
 }) {
   const shown = boards.filter((b) => !b.archived)
   const archived = boards.filter((b) => b.archived)
@@ -46,9 +51,11 @@ export function BoardList({
           <CairnMark className='size-7 self-center' />
           <h1 className='text-2xl font-semibold'>Boards</h1>
         </div>
-        <p className='text-sm text-muted-foreground'>
-          {user.name} · {user.email}
-        </p>
+        {/* Centred with each other; the name gives this group its baseline. */}
+        <div className='flex items-center gap-1'>
+          <p className='text-sm text-muted-foreground'>{user.name}</p>
+          <ThemeToggle theme={theme} />
+        </div>
       </header>
 
       <Button

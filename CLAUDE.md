@@ -61,6 +61,11 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
 - `src/sharepoint` – `schema.ts` (the three lists and their fields, in one place), `client.ts` (the
   same-origin REST client, shared by the setup page and `SharePointStore`) and `setup.ts` (check,
   create, recycle; imported only by the setup page, never by the app).
+- `src/theme` – `theme.ts`: the pure theme (System, Light or Dark, saved per browser in `localStorage` under
+  `cairn.theme`) and the pre-paint script's source. `theme-html.ts` (repo root) injects that script at the top of
+  `<head>` in both builds. The theme lives outside the tea-set programs: `src/app/theme-dom.ts` applies it and
+  follows the OS and other tabs, `src/app/theme-window.ts` starts it over `window` in both `main.tsx` files, and
+  the board list's `ThemeToggle` reads it with `useSyncExternalStore`.
 - `src/brand` – `mark.ts`: the cairn mark's shapes as data and `markSvg`, the one source for the icon
   artwork. `public/favicon.svg` must equal `markSvg('favicon')` (a test checks it).
 - `src/dev` – sample data for `pnpm dev`.

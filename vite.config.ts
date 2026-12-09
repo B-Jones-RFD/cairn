@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
+import { themeHtml } from './theme-html.js'
 import { vendorGroups } from './vendor-chunks.js'
 
 // The app. `base: './'` makes the built asset URLs relative, so `dist/app/`
@@ -10,7 +11,7 @@ import { vendorGroups } from './vendor-chunks.js'
 // The setup page has its own build: `vite.setup.config.ts`.
 export default defineConfig({
   base: './',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), themeHtml()],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },

@@ -2,6 +2,7 @@ import type { Dispatch } from '@b-jones-rfd/tea-set'
 import { lazy, Suspense } from 'react'
 
 import type { Model, Msg } from '@/app/program'
+import type { BrowserTheme } from '@/app/theme-dom'
 import { BoardList } from '@/app/views/BoardList'
 import { ChunkBoundary } from '@/app/views/ChunkBoundary'
 import { ErrorBanner } from '@/app/views/ErrorBanner'
@@ -22,9 +23,12 @@ const loading = <p className='text-muted-foreground'>Loading…</p>
 export function App({
   model,
   dispatch,
+  theme,
 }: {
   model: Model
   dispatch: Dispatch<Msg>
+  /** The theme, for the board list's theme button. */
+  theme: BrowserTheme
 }) {
   return (
     <main className='flex h-screen flex-col p-6'>
@@ -41,6 +45,7 @@ export function App({
           due={model.due}
           busy={model.busy}
           dispatch={dispatch}
+          theme={theme}
         />
       ) : (
         <ChunkBoundary>

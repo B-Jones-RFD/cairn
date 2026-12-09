@@ -10,12 +10,16 @@ import { element, type Running } from '@b-jones-rfd/tea-set'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { startWindowTheme } from '@/app/theme-window'
 import { createClient, discoverWeb, type SpClient } from '@/sharepoint/client'
 import type { SetupEnv } from '@/setup/env'
 import { setupProgram, type Msg } from '@/setup/program'
 import { SetupPage } from '@/setup/views/SetupPage'
 
 import './styles.css'
+
+// The app's saved theme, followed live; the setup page has no control of its own.
+startWindowTheme()
 
 const container = document.getElementById('root')
 if (container === null) throw new Error('index.html has no #root')

@@ -5,6 +5,7 @@
  * - `pnpm dev` (`import.meta.env.DEV`) runs on `MemoryStore` with the sample
  *   boards from `src/dev/seed.ts`. Both are imported dynamically inside the
  *   dev branch, so a production build carries neither.
+ * - The theme starts first (`startWindowTheme`), outside the program.
  * - A production build runs on SharePoint: find the web the page is served
  *   from, open `SharePointStore` on it, and start. If cairn's lists don't
  *   exist, show the not-set-up screen with a link to the setup page instead.
@@ -20,6 +21,7 @@ import { localDate, type AppEnv } from '@/app/env'
 import { describeError } from '@/app/errors'
 import { appProgram, pageTitle, type Msg } from '@/app/program'
 import { browserPage } from '@/app/subs'
+import { startWindowTheme } from '@/app/theme-window'
 import { App } from '@/app/views/App'
 import { NotSetUp } from '@/app/views/NotSetUp'
 import { createClient, discoverWeb } from '@/sharepoint/client'
@@ -27,6 +29,10 @@ import type { BoardStore, StoreResult } from '@/store/board-store.port'
 import { openSharePointStore } from '@/store/sharepoint-store'
 
 import './styles.css'
+
+// Before anything renders. The pre-paint script in `<head>` already set the
+// class; this keeps it in step with the OS and other tabs from here on.
+const theme = startWindowTheme()
 
 const container = document.getElementById('root')
 if (container === null) throw new Error('index.html has no #root')
@@ -49,7 +55,7 @@ const run = (env: AppEnv) => {
         document.title = pageTitle(model)
         root.render(
           <StrictMode>
-            <App model={model} dispatch={dispatch} />
+            <App model={model} dispatch={dispatch} theme={theme} />
           </StrictMode>
         )
       },
