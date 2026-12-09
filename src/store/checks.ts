@@ -75,7 +75,7 @@ export const checkAssignees = (
     : invalid<void>('Only board members can be assigned')
 }
 
-/** Refuse a card going into an archived list (created there, moved there or placed there). */
+/** Refuse a card going into an archived list (created there, moved there, placed there or restored there). */
 export const checkListOpen = (list: {
   readonly archived: boolean
 }): Result<void> =>

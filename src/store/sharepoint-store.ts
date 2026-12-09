@@ -902,10 +902,20 @@ const sharePointStore = (client: SpClient): BoardStore => {
 
     updateCard: (cardId, patch) =>
       guard(async () => {
-        if (patch.listId !== undefined || patch.assignees !== undefined) {
+        const restoring = patch.archived === false
+        if (
+          patch.listId !== undefined ||
+          patch.assignees !== undefined ||
+          restoring
+        ) {
           const card = await readCard(cardId)
-          if (patch.listId !== undefined)
-            must(checkListOpen(await listOn(card.boardId, patch.listId)))
+          // A card goes into (or is restored into) an open list: its new one, or the one it is in.
+          if (patch.listId !== undefined || restoring)
+            must(
+              checkListOpen(
+                await listOn(card.boardId, patch.listId ?? card.listId)
+              )
+            )
           if (patch.assignees !== undefined) {
             const board = await readBoard(card.boardId)
             must(checkAssignees(card.assignees, patch.assignees, board.members))

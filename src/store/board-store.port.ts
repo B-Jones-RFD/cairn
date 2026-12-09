@@ -34,7 +34,7 @@ import type { BoardId, CardId, ListId } from '../domain/ids.js'
  * - `not-found`: no `entity` with item ID `id`.
  * - `invalid`: the request was refused (a blank title, a bad position key, a
  *   list or card on a different board than the one named, or a business rule:
- *   assigning a non-member, a card into an archived list, a board with no
+ *   assigning a non-member, a card into or restored in an archived list, a board with no
  *   members). `message` says why, in words the banner can show.
  * - `unavailable`: the store couldn't be reached or answered with something
  *   unreadable (network, HTTP or decode failures).
@@ -165,8 +165,9 @@ export type BoardStore = {
   readonly updateList: (id: ListId, patch: ListPatch) => StoreResult<CardList>
   /**
    * Change the named fields of a card. `invalid` if `listId` names an archived
-   * list, or `assignees` adds someone who is neither a board member nor
-   * already assigned.
+   * list, if `archived: false` restores the card into an archived list (its
+   * new `listId`, or the list it is in), or if `assignees` adds someone who is
+   * neither a board member nor already assigned.
    */
   readonly updateCard: (id: CardId, patch: CardPatch) => StoreResult<Card>
   /**

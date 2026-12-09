@@ -607,6 +607,50 @@ export const boardStoreContract = (
         expect(out.cards[0]).toMatchObject({ listId: list.id })
       })
 
+      it('refuses restoring a card into an archived list, unless the same patch moves it to an open one', async () => {
+        const { board, list } = await boardWithList()
+        const open = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: list.id,
+            title: 'Open',
+            position: 'V',
+          })
+        )
+        const shut = await right(
+          store.createList({ boardId: board.id, title: 'Shut', position: 'k' })
+        )
+        const inside = await right(
+          store.createCard({
+            boardId: board.id,
+            listId: shut.id,
+            title: 'Inside',
+            position: 'V',
+          })
+        )
+        await right(store.updateCard(open.id, { archived: true }))
+        await right(store.updateCard(inside.id, { archived: true }))
+        await right(store.updateList(shut.id, { archived: true }))
+        const before = await right(store.loadBoard(board.id))
+
+        expect(
+          await left(store.updateCard(inside.id, { archived: false }))
+        ).toEqual({ kind: 'invalid', message: 'That list is archived' })
+        expect(await right(store.loadBoard(board.id))).toEqual(before)
+
+        // Restoring a card in an open list is fine.
+        const restored = await right(
+          store.updateCard(open.id, { archived: false })
+        )
+        expect(restored).toMatchObject({ archived: false, listId: list.id })
+
+        // Restoring and moving to an open list in one patch is fine.
+        const moved = await right(
+          store.updateCard(inside.id, { archived: false, listId: list.id })
+        )
+        expect(moved).toMatchObject({ archived: false, listId: list.id })
+      })
+
       it('refuses emptying a board’s members', async () => {
         const { board } = await boardWithList()
         expect(

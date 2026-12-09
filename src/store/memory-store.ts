@@ -281,9 +281,11 @@ export const memoryStore = ({
     updateCard: (id, patch) =>
       defer(() =>
         card(id).bind((c) =>
-          (patch.listId === undefined
-            ? ok<void>(undefined)
-            : listOn(c.boardId, patch.listId).bind(checkListOpen)
+          (patch.listId !== undefined
+            ? listOn(c.boardId, patch.listId).bind(checkListOpen)
+            : patch.archived === false
+              ? listOn(c.boardId, c.listId).bind(checkListOpen)
+              : ok<void>(undefined)
           )
             .bind(() =>
               patch.assignees === undefined
