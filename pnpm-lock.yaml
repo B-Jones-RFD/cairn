@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@b-jones-rfd/func-help':
-        specifier: 0.7.0
-        version: 0.7.0
+        specifier: 0.7.1
+        version: 0.7.1
       '@b-jones-rfd/tea-set':
         specifier: 2.1.1
         version: 2.1.1
@@ -33,8 +33,8 @@ importers:
         specifier: 0.5.2
         version: 0.5.2
       lucide-react:
-        specifier: 1.87.0
-        version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
+        specifier: 1.89.0
+        version: 1.89.0(@types/react@19.3.3)(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -87,8 +87,8 @@ importers:
 
 packages:
 
-  '@b-jones-rfd/func-help@0.7.0':
-    resolution: {integrity: sha512-Ya03/NHNO28Wl2AzjM9pkK1Gp+YEo65u6KFijOBON95e0T82KBkYAXpEpJJ+8ClGoOrq3/vilKkFWCLKILCESA==}
+  '@b-jones-rfd/func-help@0.7.1':
+    resolution: {integrity: sha512-7NC67as9P9CVgr3qduOGAV4IQbjXsk23pGIrRvquaGtXOGbfmvqy+EWnnmtOoDX6gS9WSpqFHti7Wdfl6nBrLg==}
     engines: {node: '>=22.12.0'}
 
   '@b-jones-rfd/ntlm-handshake@1.0.0':
@@ -696,8 +696,8 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
-  lucide-react@1.87.0:
-    resolution: {integrity: sha512-SknCZh7z3kMrElgPqccejETuS8GQwm69UoISu9XyeyXZIXdVUmrBukvbfAsy81JwrrojoiyZmnYRo/uzABIpFw==}
+  lucide-react@1.89.0:
+    resolution: {integrity: sha512-yBHSg1Axuap6ebaiCNd88ZRE8hEIGyRYiX/4WdXf4bTT5kx/OkDyoILBpB1HaNuA5YvrZXH3A42aeK85mAxV9A==}
     peerDependencies:
       '@types/react': '*'
       react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
@@ -953,7 +953,7 @@ packages:
 
 snapshots:
 
-  '@b-jones-rfd/func-help@0.7.0': {}
+  '@b-jones-rfd/func-help@0.7.1': {}
 
   '@b-jones-rfd/ntlm-handshake@1.0.0': {}
 
@@ -1361,7 +1361,7 @@ snapshots:
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
 
-  lucide-react@1.87.0(@types/react@19.3.3)(react@19.3.1):
+  lucide-react@1.89.0(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       react: 19.3.1
     optionalDependencies:
