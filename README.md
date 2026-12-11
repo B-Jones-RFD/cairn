@@ -61,8 +61,8 @@ and 24: `pnpm install --frozen-lockfile`, then `pnpm format:check`, `pnpm typech
 
 ## Setting up a site
 
-cairn keeps its boards in three lists, `CairnBoards`, `CairnLists` and `CairnCards`, and takes board
-background images from a Picture Library, `CairnBackgrounds`. The setup page creates them.
+cairn keeps its boards in three lists, `TaskBoards`, `TaskLists` and `TaskCards`, and takes board
+background images from a Picture Library, `TaskBackgrounds`. The setup page creates them.
 
 1. Copy `.env.example` to `.env` and fill in the site and an account that can write to its Site Assets
    library. Node 22.18 or later.
@@ -84,7 +84,7 @@ bin. It asks for the site's title first.
 
 ### Board backgrounds
 
-Anyone who can edit on the site adds images in SharePoint: upload a JPG or PNG to the **CairnBackgrounds**
+Anyone who can edit on the site adds images in SharePoint: upload a JPG or PNG to the **TaskBackgrounds**
 library and give it a Title. It shows up in a board's **Background** dialog the next time that opens, with
 no deploy. Other file types are ignored. Replacing a file clears its
 Title, so set it again; until then the file name is shown. Set **Archived** on an image to retire it: boards

@@ -39,7 +39,7 @@
  *   the cursor's own second.
  * - A board's `CairnBackground` is read with `parseBackground`, so a missing,
  *   `null` or malformed value is none rather than a decode failure.
- * - `backgrounds` reads the `CairnBackgrounds` Picture Library in one request
+ * - `backgrounds` reads the `TaskBackgrounds` Picture Library in one request
  *   of up to {@link MAX_IMAGES} files, keeps JPG and PNG only, and builds
  *   each image's URLs: the file's own (made absolute with the client's
  *   origin) and the library's small and web-sized copies when SharePoint has
@@ -134,8 +134,8 @@ import {
  *
  * - `not-set-up`: some of cairn's lists, its library or their fields don't
  *   exist on the site; `missing` names them, a list or library by its title
- *   (`CairnBackgrounds`) and a field as `<list title> › <display name>`
- *   (`CairnBoards › Background`). The setup page creates them.
+ *   (`TaskBackgrounds`) and a field as `<list title> › <display name>`
+ *   (`TaskBoards › Background`). The setup page creates them.
  * - `unavailable`: SharePoint couldn't be reached or answered with something
  *   unreadable.
  */
@@ -486,7 +486,7 @@ const byteCount: Decoder<number> = (input, path) =>
 type LibraryFile = {
   readonly id: ImageId
   readonly title: string
-  /** Server-relative, not encoded: `/sites/dev/CairnBackgrounds/harbour.jpg`. */
+  /** Server-relative, not encoded: `/sites/dev/TaskBackgrounds/harbour.jpg`. */
   readonly fileRef: string
   readonly fileName: string
   /** The extension, without the dot: `jpg`, `PNG`… */

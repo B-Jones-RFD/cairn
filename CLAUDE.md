@@ -9,7 +9,7 @@ list, create a board, lists and cards; editing boards, lists and cards in place 
 members, archive and restore, drag-and-drop to reorder lists and cards, with a drop that finds no short key
 rebalancing its container in one `$batch`; removing a member unassigns them from the board's cards; overdue and
 due-soon marks, a My cards screen of your cards across boards with an "n due" count on the board list, and board
-backgrounds: an image from the site's `CairnBackgrounds` Picture Library or a preset colour, behind the board and as
+backgrounds: an image from the site's `TaskBackgrounds` Picture Library or a preset colour, behind the board and as
 a board-list thumbnail) runs on `MemoryStore` under `pnpm dev` and on `SharePointStore` in a
 production build. A separate setup page checks, creates and deletes the lists and the library. Background images
 are read quietly (at start, on entering the board list, on opening the dialog), never in the poll. While the tab is visible, the

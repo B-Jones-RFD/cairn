@@ -135,7 +135,7 @@ const peopledSite = (now?: () => number): FakeSite => {
 
 /** Put the contract's images into `site`'s library, as JPGs with ids 1, 2, … */
 const withImages = (site: FakeSite, options?: ContractOptions): FakeSite => {
-  const library = site.lists.find((l) => l.Title === 'CairnBackgrounds')
+  const library = site.lists.find((l) => l.Title === 'TaskBackgrounds')
   if (library === undefined) throw new Error('no library')
   ;(options?.images ?? []).forEach((image, i) =>
     addFile(site, library, {
@@ -173,13 +173,13 @@ describe('openSharePointStore', () => {
     const result = await openSharePointStore(site.client).run()
     expect(leftOf(result)).toEqual({
       kind: 'not-set-up',
-      missing: ['CairnLists', 'CairnBackgrounds'],
+      missing: ['TaskLists', 'TaskBackgrounds'],
     })
   })
 
   it('names a missing field by list and display name', async () => {
     const site = cairnSite()
-    const boards = site.lists.find((l) => l.Title === 'CairnBoards')
+    const boards = site.lists.find((l) => l.Title === 'TaskBoards')
     if (boards === undefined) throw new Error('no boards list')
     boards.fields = boards.fields.filter(
       (f) => f.InternalName !== 'CairnBackground'
@@ -188,14 +188,14 @@ describe('openSharePointStore', () => {
     const result = await openSharePointStore(site.client).run()
     expect(leftOf(result)).toEqual({
       kind: 'not-set-up',
-      missing: ['CairnBoards › Background', 'CairnBackgrounds'],
+      missing: ['TaskBoards › Background', 'TaskBackgrounds'],
     })
   })
 
   it('is unavailable when a list’s fields can’t be read', async () => {
     const site = cairnSite()
     site.failOn = {
-      fragment: "getbytitle('CairnCards')/fields",
+      fragment: "getbytitle('TaskCards')/fields",
       error: { kind: 'network', message: 'offline' },
     }
     const error: OpenError = leftOf(
@@ -303,8 +303,8 @@ describe('SharePointStore', () => {
     const site = cairnSite()
     const store = await opened(site.client)
     const { board, card } = await boardWithCard(store)
-    item(site, 'CairnBoards', board.id)['CairnDescription'] = null
-    Object.assign(item(site, 'CairnCards', card.id), {
+    item(site, 'TaskBoards', board.id)['CairnDescription'] = null
+    Object.assign(item(site, 'TaskCards', card.id), {
       CairnDescription: null,
       CairnDue: null,
     })
@@ -312,7 +312,7 @@ describe('SharePointStore', () => {
     expect(loaded.board.description).toBe('')
     expect(loaded.cards[0]).toMatchObject({ description: '', due: null })
 
-    item(site, 'CairnCards', card.id)['CairnDue'] = ''
+    item(site, 'TaskCards', card.id)['CairnDue'] = ''
     loaded = await right(store.loadBoard(board.id))
     expect(loaded.cards[0]?.due).toBe(null)
   })
@@ -331,7 +331,7 @@ describe('SharePointStore', () => {
       store.updateCard(card.id, { listId: other.id, assignees: [user] })
     )
     expect(lastWrite()).toEqual({
-      path: `_api/web/lists/getbytitle('CairnCards')/items(${card.id})`,
+      path: `_api/web/lists/getbytitle('TaskCards')/items(${card.id})`,
       body: { CairnListId: other.id, CairnAssigneesId: [ANN.Id] },
       verbose: false,
       method: 'MERGE',
@@ -358,7 +358,7 @@ describe('SharePointStore', () => {
     const store = await opened(site.client)
     await right(store.createBoard({ title: 'Plans' }))
     expect(site.writes[0]).toMatchObject({
-      path: "_api/web/lists/getbytitle('CairnBoards')/items",
+      path: "_api/web/lists/getbytitle('TaskBoards')/items",
       body: {
         Title: 'Plans',
         CairnDescription: '',
@@ -458,7 +458,7 @@ describe('SharePointStore', () => {
     const store = await opened(site.client)
     const { board } = await boardWithCard(store)
     site.failOn = {
-      fragment: 'CairnCards',
+      fragment: 'TaskCards',
       error: { kind: 'network', message: 'offline' },
     }
     const error = await left(store.loadBoard(board.id))
@@ -505,7 +505,7 @@ describe('SharePointStore', () => {
     const site = cairnSite()
     const store = await opened(site.client)
     const { board, list } = await boardWithCard(store)
-    delete item(site, 'CairnLists', list.id)['CairnPosition']
+    delete item(site, 'TaskLists', list.id)['CairnPosition']
     const error = await left(store.loadBoard(board.id))
     expect(error).toMatchObject({ kind: 'unavailable' })
     expect(error.kind === 'unavailable' && error.message).toContain(
@@ -523,7 +523,7 @@ describe('SharePointStore', () => {
     expect(itemReads.length).toBeGreaterThan(0)
     for (const g of itemReads) expect(g).toContain('owshiddenversion')
 
-    item(site, 'CairnCards', card.id).owshiddenversion = 41
+    item(site, 'TaskCards', card.id).owshiddenversion = 41
     const edited = await right(store.updateCard(card.id, { title: 'Next' }))
     expect(edited.version).toBe(42)
     const renamed = await right(store.updateList(list.id, { title: 'Doing' }))
@@ -540,7 +540,7 @@ describe('SharePointStore', () => {
       const site = cairnSite()
       const store = await opened(site.client)
       const { board, card } = await boardWithCard(store)
-      const stored = item(site, 'CairnCards', card.id)
+      const stored = item(site, 'TaskCards', card.id)
       if (bad === undefined) Reflect.deleteProperty(stored, 'owshiddenversion')
       else Object.assign(stored, { owshiddenversion: bad })
       const error = await left(store.loadBoard(board.id))
@@ -582,13 +582,13 @@ describe('SharePointStore', () => {
         path: BATCH,
         body: [
           {
-            path: `_api/web/lists/getbytitle('CairnLists')/items(${list.id})`,
-            entityType: 'SP.Data.CairnListsListItem',
+            path: `_api/web/lists/getbytitle('TaskLists')/items(${list.id})`,
+            entityType: 'SP.Data.TaskListsListItem',
             body: { CairnPosition: 'U' },
           },
           {
-            path: `_api/web/lists/getbytitle('CairnCards')/items(${card.id})`,
-            entityType: 'SP.Data.CairnCardsListItem',
+            path: `_api/web/lists/getbytitle('TaskCards')/items(${card.id})`,
+            entityType: 'SP.Data.TaskCardsListItem',
             body: { CairnListId: other.id, CairnPosition: 'G' },
           },
         ],
@@ -615,7 +615,7 @@ describe('SharePointStore', () => {
     const store = await opened(site.client)
     const { board, list, card } = await boardWithCard(store)
     site.failOn = {
-      fragment: `CairnCards')/items(${card.id})`,
+      fragment: `TaskCards')/items(${card.id})`,
       error: { kind: 'http', status: 500, code: null, message: 'boom' },
     }
     expect(
@@ -665,7 +665,7 @@ describe('SharePointStore', () => {
     }
 
     const cardPath = (id: number) =>
-      `_api/web/lists/getbytitle('CairnCards')/items(${id})`
+      `_api/web/lists/getbytitle('TaskCards')/items(${id})`
 
     it('sends one $batch with only the changed cards, then MERGEs the board', async () => {
       const { site, store, ann, cy, board, card, boArchived } =
@@ -678,12 +678,12 @@ describe('SharePointStore', () => {
           body: [
             {
               path: cardPath(card.id),
-              entityType: 'SP.Data.CairnCardsListItem',
+              entityType: 'SP.Data.TaskCardsListItem',
               body: { CairnAssigneesId: { results: [CY.Id] } },
             },
             {
               path: cardPath(boArchived.id),
-              entityType: 'SP.Data.CairnCardsListItem',
+              entityType: 'SP.Data.TaskCardsListItem',
               body: { CairnAssigneesId: { results: [] } },
             },
           ],
@@ -691,7 +691,7 @@ describe('SharePointStore', () => {
           method: undefined,
         },
         {
-          path: `_api/web/lists/getbytitle('CairnBoards')/items(${board.id})`,
+          path: `_api/web/lists/getbytitle('TaskBoards')/items(${board.id})`,
           body: { CairnMembersId: [ANN.Id, CY.Id] },
           verbose: false,
           method: 'MERGE',
@@ -707,7 +707,7 @@ describe('SharePointStore', () => {
       const writes = site.writes.length
       await right(store.updateBoard(board.id, { members: [ann, bo] }))
       expect(site.writes.slice(writes).map((w) => w.path)).toEqual([
-        `_api/web/lists/getbytitle('CairnBoards')/items(${board.id})`,
+        `_api/web/lists/getbytitle('TaskBoards')/items(${board.id})`,
       ])
     })
 
@@ -715,7 +715,7 @@ describe('SharePointStore', () => {
       const { site, store, ann, cy, board, boArchived } = await peopledBoard()
       const before = await right(store.loadBoard(board.id))
       site.failOn = {
-        fragment: `CairnCards')/items(${boArchived.id})`,
+        fragment: `TaskCards')/items(${boArchived.id})`,
         error: { kind: 'http', status: 500, code: null, message: 'boom' },
       }
       expect(
@@ -731,7 +731,7 @@ describe('SharePointStore', () => {
       const { site, store, ann, bo, cy, board, annOnly } = await peopledBoard()
       await right(store.updateBoard(board.id, { members: [ann] }))
       // Written before the rules: Bo is still on a card, as an ex-member.
-      item(site, 'CairnCards', annOnly.id)['CairnAssigneesId'] = [ANN.Id, BO.Id]
+      item(site, 'TaskCards', annOnly.id)['CairnAssigneesId'] = [ANN.Id, BO.Id]
       const kept = await right(
         store.updateCard(annOnly.id, { assignees: [bo] })
       )
@@ -798,14 +798,14 @@ describe('myCards', () => {
 
     const items = gets.filter((g) => g.includes('/items'))
     expect(
-      items.filter((g) => g.includes("getbytitle('CairnBoards')"))
+      items.filter((g) => g.includes("getbytitle('TaskBoards')"))
     ).toHaveLength(1)
     expect(
       items.some(
-        (g) => g.includes('$filter') && g.includes("getbytitle('CairnBoards')")
+        (g) => g.includes('$filter') && g.includes("getbytitle('TaskBoards')")
       )
     ).toBe(false)
-    for (const title of ['CairnLists', 'CairnCards'])
+    for (const title of ['TaskLists', 'TaskCards'])
       expect(
         items
           .filter((g) => g.includes(`getbytitle('${title}')`))
@@ -834,7 +834,7 @@ describe('myCards', () => {
     const store = await opened(site.client)
     await sixBoards(store)
     site.failOn = {
-      fragment: "getbytitle('CairnCards')",
+      fragment: "getbytitle('TaskCards')",
       error: { kind: 'network', message: 'offline' },
     }
     expect((await left(store.myCards())).kind).toBe('unavailable')
@@ -864,12 +864,12 @@ describe('board backgrounds', () => {
     })
 
     for (const stored of ['photo:x', 'color:nope', null, 42]) {
-      item(site, 'CairnBoards', board.id)['CairnBackground'] = stored
+      item(site, 'TaskBoards', board.id)['CairnBackground'] = stored
       expect((await right(store.loadBoard(board.id))).board.background).toEqual(
         NO_BACKGROUND
       )
     }
-    delete item(site, 'CairnBoards', board.id)['CairnBackground']
+    delete item(site, 'TaskBoards', board.id)['CairnBackground']
     expect((await right(store.listBoards()))[0]?.background).toEqual(
       NO_BACKGROUND
     )
@@ -882,7 +882,7 @@ describe('backgrounds', () => {
     add: (library: FakeList, site: FakeSite) => void
   ) => {
     const site = cairnSite()
-    const library = site.lists.find((l) => l.Title === 'CairnBackgrounds')
+    const library = site.lists.find((l) => l.Title === 'TaskBackgrounds')
     if (library === undefined) throw new Error('no library')
     add(library, site)
     const { client, gets } = spied(site)
@@ -896,7 +896,7 @@ describe('backgrounds', () => {
     gets.length = 0
     await right(store.backgrounds())
     expect(gets).toEqual([
-      "_api/web/lists/getbytitle('CairnBackgrounds')/items?$select=Id,Title,FileRef,FileLeafRef,File_x0020_Type,File/Length,owshiddenversion,CairnCredit,ThumbnailExists,EncodedAbsThumbnailUrl,EncodedAbsWebImgUrl&$expand=File&$filter=FSObjType eq 0 and CairnArchived ne 1&$top=500",
+      "_api/web/lists/getbytitle('TaskBackgrounds')/items?$select=Id,Title,FileRef,FileLeafRef,File_x0020_Type,File/Length,owshiddenversion,CairnCredit,ThumbnailExists,EncodedAbsThumbnailUrl,EncodedAbsWebImgUrl&$expand=File&$filter=FSObjType eq 0 and CairnArchived ne 1&$top=500",
     ])
   })
 
@@ -919,11 +919,11 @@ describe('backgrounds', () => {
       {
         id: ImageId(1),
         title: 'Harbour at dusk',
-        url: 'https://sp.example.com/sites/dev/CairnBackgrounds/harbour%20at%20dusk.jpg?v=3',
+        url: 'https://sp.example.com/sites/dev/TaskBackgrounds/harbour%20at%20dusk.jpg?v=3',
         thumbUrl:
-          'https://sp.example.com/sites/dev/CairnBackgrounds/_t/harbour%20at%20dusk_jpg.jpg?v=3',
+          'https://sp.example.com/sites/dev/TaskBackgrounds/_t/harbour%20at%20dusk_jpg.jpg?v=3',
         pickerUrl:
-          'https://sp.example.com/sites/dev/CairnBackgrounds/_w/harbour%20at%20dusk_jpg.jpg?v=3',
+          'https://sp.example.com/sites/dev/TaskBackgrounds/_w/harbour%20at%20dusk_jpg.jpg?v=3',
         credit: 'Ann',
         bytes: 30627,
         version: 3,
@@ -931,11 +931,11 @@ describe('backgrounds', () => {
       {
         id: ImageId(2),
         title: 'Plain',
-        url: 'https://sp.example.com/sites/dev/CairnBackgrounds/plain.png?v=1',
+        url: 'https://sp.example.com/sites/dev/TaskBackgrounds/plain.png?v=1',
         thumbUrl:
-          'https://sp.example.com/sites/dev/CairnBackgrounds/plain.png?v=1',
+          'https://sp.example.com/sites/dev/TaskBackgrounds/plain.png?v=1',
         pickerUrl:
-          'https://sp.example.com/sites/dev/CairnBackgrounds/plain.png?v=1',
+          'https://sp.example.com/sites/dev/TaskBackgrounds/plain.png?v=1',
         credit: '',
         bytes: 1000,
         version: 1,
@@ -971,7 +971,7 @@ describe('backgrounds', () => {
   it('links to the library under the web', async () => {
     const store = await opened(cairnSite().client)
     expect(store.backgroundsLibraryUrl()).toBe(
-      'https://sp.example.com/sites/dev/CairnBackgrounds'
+      'https://sp.example.com/sites/dev/TaskBackgrounds'
     )
   })
 })

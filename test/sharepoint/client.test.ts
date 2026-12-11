@@ -324,16 +324,16 @@ describe('createClient', () => {
 })
 
 describe('batch', () => {
-  const CARDS = "_api/web/lists/getbytitle('CairnCards')/items"
+  const CARDS = "_api/web/lists/getbytitle('TaskCards')/items"
   const merges = [
     {
       path: `${CARDS}(1)`,
-      entityType: 'SP.Data.CairnCardsListItem',
+      entityType: 'SP.Data.TaskCardsListItem',
       body: { CairnPosition: 'V' },
     },
     {
       path: `${CARDS}(2)`,
-      entityType: 'SP.Data.CairnCardsListItem',
+      entityType: 'SP.Data.TaskCardsListItem',
       body: { CairnPosition: 'k', CairnListId: 3 },
     },
   ]
@@ -418,11 +418,11 @@ describe('batch', () => {
       lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l))
     ).toEqual([
       {
-        __metadata: { type: 'SP.Data.CairnCardsListItem' },
+        __metadata: { type: 'SP.Data.TaskCardsListItem' },
         CairnPosition: 'V',
       },
       {
-        __metadata: { type: 'SP.Data.CairnCardsListItem' },
+        __metadata: { type: 'SP.Data.TaskCardsListItem' },
         CairnPosition: 'k',
         CairnListId: 3,
       },

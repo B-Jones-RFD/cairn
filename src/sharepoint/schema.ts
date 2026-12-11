@@ -147,28 +147,28 @@ export const FIELDS = {
 export const LISTS: Readonly<Record<ListKey, ListDef>> = {
   boards: {
     key: 'boards',
-    title: 'CairnBoards',
+    title: 'TaskBoards',
     description: 'cairn boards.',
     baseTemplate: 100,
     fields: [description, members, archived, background],
   },
   lists: {
     key: 'lists',
-    title: 'CairnLists',
+    title: 'TaskLists',
     description: 'cairn lists: the columns on each board.',
     baseTemplate: 100,
     fields: [board, position, archived],
   },
   cards: {
     key: 'cards',
-    title: 'CairnCards',
+    title: 'TaskCards',
     description: 'cairn cards.',
     baseTemplate: 100,
     fields: [board, list, position, description, assignees, due, archived],
   },
   backgrounds: {
     key: 'backgrounds',
-    title: 'CairnBackgrounds',
+    title: 'TaskBackgrounds',
     description:
       'cairn board background images. Upload JPG or PNG images and give each a Title. Replacing a file clears its Title, so set it again.',
     baseTemplate: 109,

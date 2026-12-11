@@ -120,10 +120,10 @@ describe('fieldXml', () => {
 describe('SCHEMA', () => {
   it('has the three lists, then the library, in creation order', () => {
     expect(SCHEMA.map((l) => [l.key, l.title, l.baseTemplate])).toEqual([
-      ['boards', 'CairnBoards', 100],
-      ['lists', 'CairnLists', 100],
-      ['cards', 'CairnCards', 100],
-      ['backgrounds', 'CairnBackgrounds', 109],
+      ['boards', 'TaskBoards', 100],
+      ['lists', 'TaskLists', 100],
+      ['cards', 'TaskCards', 100],
+      ['backgrounds', 'TaskBackgrounds', 109],
     ])
     expect(SCHEMA.filter(isLibrary).map((l) => l.key)).toEqual(['backgrounds'])
   })

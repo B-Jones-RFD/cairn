@@ -69,7 +69,7 @@ export type PostOptions = {
 /**
  * One `MERGE` in a {@link SpClient.batch}: `body`'s fields into the item at
  * `path` (relative to the web, such as
- * `_api/web/lists/getbytitle('CairnCards')/items(3)`), whose list item
+ * `_api/web/lists/getbytitle('TaskCards')/items(3)`), whose list item
  * entity type is `entityType` (the list's `ListItemEntityTypeFullName`).
  */
 export type BatchMerge = {

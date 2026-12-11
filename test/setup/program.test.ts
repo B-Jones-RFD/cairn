@@ -105,7 +105,7 @@ describe('create', () => {
     expect(page.model.steps).toHaveLength(20)
     expect(page.model.steps[0]).toEqual({
       kind: 'list-created',
-      list: 'CairnBoards',
+      list: 'TaskBoards',
     })
     expect(report(page).complete).toBe(true)
     expect(page.model.busy).toBe(false)
@@ -128,7 +128,7 @@ describe('create', () => {
     await send(page, { kind: 'CreateRequested' })
     expect(page.model.error).toEqual({ kind: 'Setup', error: forbidden })
     expect(page.model.steps).toEqual([
-      { kind: 'list-created', list: 'CairnBoards' },
+      { kind: 'list-created', list: 'TaskBoards' },
     ])
     expect(report(page).lists[0]?.state).toBe('present')
     expect(page.model.busy).toBe(false)
@@ -181,10 +181,10 @@ describe('delete', () => {
     await send(page, { kind: 'DeleteConfirmed' })
     expect(page.model.confirm).toBe(null)
     expect(page.model.steps.map((s) => s.list)).toEqual([
-      'CairnCards',
-      'CairnLists',
-      'CairnBoards',
-      'CairnBackgrounds',
+      'TaskCards',
+      'TaskLists',
+      'TaskBoards',
+      'TaskBackgrounds',
     ])
     expect(page.site.lists).toEqual([])
     expect(report(page).lists.every((l) => l.state === 'missing')).toBe(true)
