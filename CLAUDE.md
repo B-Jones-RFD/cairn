@@ -59,6 +59,8 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
 
 - `src/domain` – pure: ids, fractional position keys, the board entities and their view helpers, board backgrounds (`background.ts`), JSON
   decoders. No I/O.
+- `src/fp` – `either-t.ts`: an app-side `EitherT` (async steps that can each fail with a `Left`), on trial until
+  func-help publishes one.
 - `src/store` – the `BoardStore` port, the write checks both adapters share (`checks.ts`),
   `MemoryStore` and `SharePointStore`.
 - `src/sharepoint` – `schema.ts` (the three lists, the backgrounds library and their fields, in one place), `client.ts` (the
@@ -113,6 +115,7 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
   `StoreResult<A>` (`AsyncIO<Either<StoreError, A>>`) for every store call. The domain doesn't throw.
 - func-help's `AsyncIO` chains are stack-safe at any depth. `Either` is eager, so recursion through its `bind` is still
   ordinary JavaScript recursion: use a loop or `Either.traverse` for long input.
+- `EitherT` (`src/fp/either-t.ts`) is used only in `openSharePointStore` for now. Don't spread it.
 - Branded ids from `src/domain/ids.ts`: `BoardId`, `ListId` and `CardId` over item IDs, `MemberId` a
   lowercased work email.
 - JSDoc on every export, written for someone new to the code. Mark deferred work with `@TODO:`.

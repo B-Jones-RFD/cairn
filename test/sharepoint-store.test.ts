@@ -1,9 +1,9 @@
-import { AsyncIO, type Either } from '@b-jones-rfd/func-help'
+import { AsyncIO, Either } from '@b-jones-rfd/func-help'
 import { describe, expect, it } from 'vitest'
 import type { Member } from '../src/domain/board.js'
 import { NO_BACKGROUND } from '../src/domain/background.js'
 import { BoardId, CardId, ImageId, MemberId } from '../src/domain/ids.js'
-import type { SpClient } from '../src/sharepoint/client.js'
+import type { SpClient, SpError } from '../src/sharepoint/client.js'
 import { SCHEMA } from '../src/sharepoint/schema.js'
 import type {
   BoardStore,
@@ -219,6 +219,103 @@ describe('openSharePointStore', () => {
       await openSharePointStore(site.client).run()
     )
     expect(error.kind).toBe('unavailable')
+  })
+
+  it('sends nothing more after a failed first read, and gives its message', async () => {
+    const site = cairnSite()
+    site.failOn = {
+      fragment: '_api/web/lists?',
+      error: { kind: 'http', status: 403, code: null, message: 'denied' },
+    }
+    const { client, gets } = spied(site)
+    expect(leftOf(await openSharePointStore(client).run())).toEqual({
+      kind: 'unavailable',
+      message: 'SharePoint answered 403: denied',
+    })
+    expect(gets).toHaveLength(1)
+  })
+
+  it('is unavailable, saying what was wrong, when a body is unreadable', async () => {
+    const client: SpClient = {
+      ...cairnSite().client,
+      get: () => AsyncIO.of(Either.right<SpError, unknown>({ value: 'no' })),
+    }
+    expect(leftOf(await openSharePointStore(client).run())).toEqual({
+      kind: 'unavailable',
+      message: 'SharePoint sent something unexpected: value: expected array',
+    })
+  })
+
+  it('starts every field read before any of them finishes', async () => {
+    const site = cairnSite()
+    const events: string[] = []
+    const client: SpClient = {
+      ...site.client,
+      get: (path) =>
+        AsyncIO.from(async () => {
+          const isFields = path.includes('/fields')
+          if (isFields) events.push('start')
+          await new Promise((resolve) => setTimeout(resolve, 1))
+          if (isFields) events.push('finish')
+          return site.client.get(path).run()
+        }),
+    }
+    expect((await openSharePointStore(client).run()).isRight()).toBe(true)
+    expect(events).toEqual([
+      ...SCHEMA.map(() => 'start'),
+      ...SCHEMA.map(() => 'finish'),
+    ])
+  })
+
+  it('requests nothing until it is run', async () => {
+    const { client, gets } = spied(cairnSite())
+    const io = openSharePointStore(client)
+    await Promise.resolve()
+    expect(gets).toEqual([])
+    await io.run()
+    expect(gets).toHaveLength(1 + SCHEMA.length)
+  })
+
+  it.each([
+    ['the first read', '_api/web/lists?'],
+    ['a field read', "getbytitle('TaskCards')/fields"],
+  ])('rejects when the client throws in %s', async (_, fragment) => {
+    const site = cairnSite()
+    const bug = new Error('a bug')
+    const client: SpClient = {
+      ...site.client,
+      get: (path) => {
+        if (path.includes(fragment)) throw bug
+        return site.client.get(path)
+      },
+    }
+    await expect(openSharePointStore(client).run()).rejects.toBe(bug)
+  })
+
+  it('gives the first failed field read in schema order, not the first to fail', async () => {
+    const site = cairnSite()
+    const failed: string[] = []
+    const failAfter = (ms: number, message: string) =>
+      AsyncIO.from(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        failed.push(message)
+        return Either.left<SpError, unknown>({ kind: 'network', message })
+      })
+    const client: SpClient = {
+      ...site.client,
+      get: (path) => {
+        if (path.includes("getbytitle('TaskBoards')/fields"))
+          return failAfter(20, 'boards')
+        if (path.includes("getbytitle('TaskCards')/fields"))
+          return failAfter(1, 'cards')
+        return site.client.get(path)
+      },
+    }
+    expect(leftOf(await openSharePointStore(client).run())).toEqual({
+      kind: 'unavailable',
+      message: 'SharePoint can’t be reached: boards',
+    })
+    expect(failed).toEqual(['cards', 'boards'])
   })
 })
 

@@ -92,6 +92,7 @@ import {
   type DecodeError,
   type Obj,
 } from '../domain/json.js'
+import { EitherT } from '../fp/either-t.js'
 import {
   decodeWith,
   type SpClient,
@@ -1225,11 +1226,6 @@ const sharePointStore = (client: SpClient): BoardStore => {
   }
 }
 
-/** Carries an {@link OpenError} out of {@link openSharePointStore}'s checks. */
-class OpenStop {
-  constructor(readonly error: OpenError) {}
-}
-
 /** `list`'s fields, by internal name. */
 const fieldsPath = (list: ListDef): string =>
   `_api/web/lists/getbytitle('${list.title}')/fields?${query({ $select: 'InternalName' })}`
@@ -1241,43 +1237,43 @@ const fieldsPath = (list: ListDef): string =>
  * missing, in schema order: a list or library by its title, a field as
  * `<list title> › <display name>`. Field types aren't checked: that's the
  * setup page's job, and a wrong one shows up later as an `unavailable`
- * decode failure.
+ * decode failure. When several field reads fail, the error is the first in
+ * schema order, given once every read has finished.
  */
 export const openSharePointStore = (
   client: SpClient
-): AsyncIO<Either<OpenError, BoardStore>> =>
-  AsyncIO.from(async () => {
-    const read = async <A>(path: string, decoder: Decoder<A>): Promise<A> =>
-      (await client.get(path).run())
-        .bind((body) => decodeWith(body, decoder))
-        .fold(
-          (e) => {
-            throw new OpenStop({ kind: 'unavailable', message: describeSp(e) })
-          },
-          (value) => value
+): AsyncIO<Either<OpenError, BoardStore>> => {
+  const read = <A>(path: string, decoder: Decoder<A>): EitherT<OpenError, A> =>
+    EitherT.fromAsyncIO(client.get(path))
+      .bind((body) => EitherT.fromEither(decodeWith(body, decoder)))
+      .mapLeft((e): OpenError => ({
+        kind: 'unavailable',
+        message: describeSp(e),
+      }))
+
+  /** What `list` lacks: itself, or some of its fields. */
+  const missingFrom = (
+    list: ListDef,
+    titles: readonly string[]
+  ): EitherT<OpenError, readonly string[]> =>
+    titles.includes(list.title)
+      ? read(fieldsPath(list), fieldNames).map((names) =>
+          list.fields
+            .filter((f) => !names.includes(f.internalName))
+            .map((f) => `${list.title} › ${f.displayName}`)
         )
-    try {
-      const titles = await read(
-        `_api/web/lists?${query({ $select: 'Title', $filter: titleFilter })}`,
-        listTitles
-      )
-      const missing = (
-        await Promise.all(
-          SCHEMA.map(async (list): Promise<readonly string[]> => {
-            if (!titles.includes(list.title)) return [list.title]
-            const names = await read(fieldsPath(list), fieldNames)
-            return list.fields
-              .filter((f) => !names.includes(f.internalName))
-              .map((f) => `${list.title} › ${f.displayName}`)
-          })
-        )
-      ).flat()
-      return missing.length > 0
-        ? Either.left<OpenError, BoardStore>({ kind: 'not-set-up', missing })
-        : Either.right<OpenError, BoardStore>(sharePointStore(client))
-    } catch (error) {
-      if (error instanceof OpenStop)
-        return Either.left<OpenError, BoardStore>(error.error)
-      throw error
-    }
-  })
+      : EitherT.of([list.title])
+
+  return EitherT.do(function* () {
+    const titles = yield* read(
+      `_api/web/lists?${query({ $select: 'Title', $filter: titleFilter })}`,
+      listTitles
+    )
+    const missing = (yield* EitherT.mapConcurrently(SCHEMA, (list) =>
+      missingFrom(list, titles)
+    )).flat()
+    if (missing.length > 0)
+      return yield* EitherT.left<OpenError>({ kind: 'not-set-up', missing })
+    return sharePointStore(client)
+  }).run()
+}
