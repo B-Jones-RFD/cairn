@@ -18,7 +18,7 @@ import type { StoreError } from './board-store.port.js'
 
 type Result<A> = Either<StoreError, A>
 
-const ok: Result<void> = Either.right<void, StoreError>(undefined)
+const ok: Result<void> = Either.right<StoreError, void>(undefined)
 
 /** An `invalid` error in a `Left`. */
 export const invalid = <A>(message: string): Result<A> =>

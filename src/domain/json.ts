@@ -24,7 +24,7 @@ export type Decoder<T> = (
 export type Obj = Readonly<Record<string, unknown>>
 
 export const ok = <A>(value: A): Either<DecodeError, A> =>
-  Either.right<A, DecodeError>(value)
+  Either.right<DecodeError, A>(value)
 
 export const fail = <A>(
   path: string,

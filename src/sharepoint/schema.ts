@@ -254,7 +254,7 @@ export const fieldXml = (
   }
   if (field.indexed === true) attrs.push(['Indexed', 'TRUE'])
   const attrText = attrs.map(([k, v]) => `${k}="${escapeXml(v)}"`).join(' ')
-  return Either.right<string, ListKey>(
+  return Either.right<ListKey, string>(
     body === '' ? `<Field ${attrText} />` : `<Field ${attrText}>${body}</Field>`
   )
 }

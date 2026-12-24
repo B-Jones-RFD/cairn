@@ -157,7 +157,7 @@ export const entityTypeOf = (list: { readonly Title: string }): string =>
 const attr = (xml: string, name: string): string | undefined =>
   new RegExp(`\\b${name}="([^"]*)"`).exec(xml)?.[1]
 
-const ok = (value: unknown) => AsyncIO.of(Either.right<unknown, SpError>(value))
+const ok = (value: unknown) => AsyncIO.of(Either.right<SpError, unknown>(value))
 const fail = (error: SpError) =>
   AsyncIO.of(Either.left<SpError, unknown>(error))
 const notFound = (path: string) =>
@@ -250,7 +250,7 @@ export const fakeSite = ({
       },
       batch: (merges) =>
         AsyncIO.from(async () => {
-          if (merges.length === 0) return Either.right<void, SpError>(undefined)
+          if (merges.length === 0) return Either.right<SpError, void>(undefined)
           site.writes.push({
             path: BATCH,
             body: merges,
@@ -259,9 +259,9 @@ export const fakeSite = ({
           })
           for (const merge of merges) {
             const result = await batchPart(merge).run()
-            if (result.isLeft()) return result.map((): void => undefined)
+            if (result.isLeft()) return result.asUnit()
           }
-          return Either.right<void, SpError>(undefined)
+          return Either.right<SpError, void>(undefined)
         }),
     },
   }

@@ -24,7 +24,7 @@ const envFor = (
   discovered?: Either<SpError, WebInfo>
 ): SetupEnv => ({
   discover: () =>
-    AsyncIO.of(discovered ?? Either.right<WebInfo, SpError>(site.web)),
+    AsyncIO.of(discovered ?? Either.right<SpError, WebInfo>(site.web)),
   client: () => site.client,
 })
 

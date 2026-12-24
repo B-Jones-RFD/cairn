@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@b-jones-rfd/func-help':
-        specifier: 0.7.0
-        version: 0.7.0
+        specifier: 1.0.1
+        version: 1.0.1
       '@b-jones-rfd/tea-set':
         specifier: 2.1.1
         version: 2.1.1
@@ -87,8 +87,8 @@ importers:
 
 packages:
 
-  '@b-jones-rfd/func-help@0.7.0':
-    resolution: {integrity: sha512-Ya03/NHNO28Wl2AzjM9pkK1Gp+YEo65u6KFijOBON95e0T82KBkYAXpEpJJ+8ClGoOrq3/vilKkFWCLKILCESA==}
+  '@b-jones-rfd/func-help@1.0.1':
+    resolution: {integrity: sha512-LmpryQReIn8U0+Hf3S9jrONpj0HsyXVrTf8Yh9eL4Z52A1t34pphvWEs684dKHu5rSjvagIWRJl9EZwje/wBYw==}
     engines: {node: '>=22.12.0'}
 
   '@b-jones-rfd/ntlm-handshake@1.0.0':
@@ -953,7 +953,7 @@ packages:
 
 snapshots:
 
-  '@b-jones-rfd/func-help@0.7.0': {}
+  '@b-jones-rfd/func-help@1.0.1': {}
 
   '@b-jones-rfd/ntlm-handshake@1.0.0': {}
 

@@ -727,11 +727,11 @@ export const appProgram = (env: AppEnv): AppProgram => {
     if (patch.archived === false && listOf(card.listId)?.archived !== false)
       return null
     if (patch.listId === undefined || patch.listId === card.listId)
-      return Either.right<CardPatch, AppError>(withoutListId(patch))
+      return Either.right<AppError, CardPatch>(withoutListId(patch))
     const target = listOf(patch.listId)
     if (target === undefined || target.archived) return null
     if (patch.position !== undefined)
-      return Either.right<CardPatch, AppError>(patch)
+      return Either.right<AppError, CardPatch>(patch)
     return endOfList(data, target.id)
       .mapLeft((error): AppError => ({ kind: 'Position', error }))
       .map((position): CardPatch => ({ ...patch, position }))

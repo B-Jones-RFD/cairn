@@ -235,7 +235,7 @@ export const seed = (store: BoardStore, today: string): StoreResult<void> =>
           background: { kind: 'image', id: ImageId(3) },
         })
       )
-      return Either.right<void, StoreError>(undefined)
+      return Either.right<StoreError, void>(undefined)
     } catch (error) {
       if (error instanceof Stop)
         return Either.left<StoreError, void>(error.error)

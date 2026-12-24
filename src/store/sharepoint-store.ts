@@ -185,7 +185,7 @@ const must = <A>(either: Either<StoreError, A>): A =>
 const guard = <A>(work: () => Promise<A>): StoreResult<A> =>
   AsyncIO.from(async () => {
     try {
-      return Either.right<A, StoreError>(await work())
+      return Either.right<StoreError, A>(await work())
     } catch (error) {
       if (error instanceof Stop) return Either.left<StoreError, A>(error.error)
       throw error
@@ -1274,7 +1274,7 @@ export const openSharePointStore = (
       ).flat()
       return missing.length > 0
         ? Either.left<OpenError, BoardStore>({ kind: 'not-set-up', missing })
-        : Either.right<BoardStore, OpenError>(sharePointStore(client))
+        : Either.right<OpenError, BoardStore>(sharePointStore(client))
     } catch (error) {
       if (error instanceof OpenStop)
         return Either.left<OpenError, BoardStore>(error.error)

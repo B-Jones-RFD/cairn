@@ -111,8 +111,8 @@ CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and e
   `.js` extensions.
 - `@b-jones-rfd/func-help` for effects and errors: `Either` for decoding and validation, and
   `StoreResult<A>` (`AsyncIO<Either<StoreError, A>>`) for every store call. The domain doesn't throw.
-- func-help 0.7.0 is not stack-safe for long `bind` chains: keep long or recursive work (polling,
-  paging) as plain loops, not chains of `AsyncIO` binds.
+- func-help's `AsyncIO` chains are stack-safe at any depth. `Either` is eager, so recursion through its `bind` is still
+  ordinary JavaScript recursion: use a loop or `Either.traverse` for long input.
 - Branded ids from `src/domain/ids.ts`: `BoardId`, `ListId` and `CardId` over item IDs, `MemberId` a
   lowercased work email.
 - JSDoc on every export, written for someone new to the code. Mark deferred work with `@TODO:`.

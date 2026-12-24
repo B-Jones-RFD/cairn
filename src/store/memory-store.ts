@@ -78,7 +78,7 @@ export type MemoryStoreOptions = {
 
 type Result<A> = Either<StoreError, A>
 
-const ok = <A>(value: A): Result<A> => Either.right<A, StoreError>(value)
+const ok = <A>(value: A): Result<A> => Either.right<StoreError, A>(value)
 const err = <A>(error: StoreError): Result<A> =>
   Either.left<StoreError, A>(error)
 
@@ -383,41 +383,39 @@ export const memoryStore = ({
             )
           ),
         ]
-        return Either.traverse(checks, (check) => check).map(
-          (): Repositioned => {
-            const changedLists = new Map<ListId, CardList>()
-            for (const { id, position } of listChanges) {
-              const l = changedLists.get(id) ?? lists.get(id)
-              if (l === undefined) continue
-              const updated: CardList = {
-                ...l,
-                position,
-                modified: stamp(),
-                version: l.version + 1,
-              }
-              lists.set(id, updated)
-              changedLists.set(id, updated)
+        return Either.sequence(checks).map((): Repositioned => {
+          const changedLists = new Map<ListId, CardList>()
+          for (const { id, position } of listChanges) {
+            const l = changedLists.get(id) ?? lists.get(id)
+            if (l === undefined) continue
+            const updated: CardList = {
+              ...l,
+              position,
+              modified: stamp(),
+              version: l.version + 1,
             }
-            const changedCards = new Map<CardId, Card>()
-            for (const { id, position, listId } of cardChanges) {
-              const c = changedCards.get(id) ?? cards.get(id)
-              if (c === undefined) continue
-              const updated: Card = {
-                ...c,
-                position,
-                ...(listId === undefined ? {} : { listId }),
-                modified: stamp(),
-                version: c.version + 1,
-              }
-              cards.set(id, updated)
-              changedCards.set(id, updated)
-            }
-            return {
-              lists: [...changedLists.values()],
-              cards: [...changedCards.values()],
-            }
+            lists.set(id, updated)
+            changedLists.set(id, updated)
           }
-        )
+          const changedCards = new Map<CardId, Card>()
+          for (const { id, position, listId } of cardChanges) {
+            const c = changedCards.get(id) ?? cards.get(id)
+            if (c === undefined) continue
+            const updated: Card = {
+              ...c,
+              position,
+              ...(listId === undefined ? {} : { listId }),
+              modified: stamp(),
+              version: c.version + 1,
+            }
+            cards.set(id, updated)
+            changedCards.set(id, updated)
+          }
+          return {
+            lists: [...changedLists.values()],
+            cards: [...changedCards.values()],
+          }
+        })
       }),
 
     changesSince: (boardId, cursor) =>

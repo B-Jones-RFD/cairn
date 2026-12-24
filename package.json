@@ -29,7 +29,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@b-jones-rfd/func-help": "0.7.0",
+    "@b-jones-rfd/func-help": "1.0.1",
     "@b-jones-rfd/tea-set": "2.1.1",
     "@base-ui/react": "1.9.0",
     "@dnd-kit/core": "6.3.1",

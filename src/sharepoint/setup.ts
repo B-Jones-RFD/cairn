@@ -239,7 +239,7 @@ const decodePermissions = (input: unknown, path: string) =>
     const low = o['Low']
     const n = typeof low === 'string' ? Number(low) : low
     return typeof n === 'number' && Number.isFinite(n)
-      ? Either.right<boolean, DecodeError>((n & MANAGE_LISTS) !== 0)
+      ? Either.right<DecodeError, boolean>((n & MANAGE_LISTS) !== 0)
       : Either.left<DecodeError, boolean>({
           kind: 'DecodeError',
           path: path === '' ? 'Low' : `${path}.Low`,
@@ -301,7 +301,7 @@ const isComplete = (lists: readonly ListStatus[]): boolean =>
 const guard = <A>(work: () => Promise<A>): AsyncIO<Either<SetupError, A>> =>
   AsyncIO.from(async () => {
     try {
-      return Either.right<A, SetupError>(await work())
+      return Either.right<SetupError, A>(await work())
     } catch (error) {
       if (error instanceof Halt) return Either.left<SetupError, A>(error.error)
       throw error
@@ -320,7 +320,7 @@ const logged = (
     const steps: SetupStep[] = []
     try {
       await work(steps)
-      return Either.right<readonly SetupStep[], SetupFailure>(steps)
+      return Either.right<SetupFailure, readonly SetupStep[]>(steps)
     } catch (error) {
       if (error instanceof Halt)
         return Either.left<SetupFailure, readonly SetupStep[]>({

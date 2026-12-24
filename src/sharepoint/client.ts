@@ -134,7 +134,7 @@ const DIGEST_MARGIN_MS = 60_000
 const left = <A>(error: SpError): Either<SpError, A> =>
   Either.left<SpError, A>(error)
 const right = <A>(value: A): Either<SpError, A> =>
-  Either.right<A, SpError>(value)
+  Either.right<SpError, A>(value)
 
 const describe = (error: DecodeError): string =>
   `${error.path === '' ? '$' : error.path}: expected ${error.expected}`
@@ -441,7 +441,7 @@ export const createClient = (env: ClientEnv, webUrl: string): SpClient => {
     AsyncIO.from(async () => {
       if (merges.length === 0) return right<void>(undefined)
       const token = await freshDigest()
-      if (token.isLeft()) return token.map((): void => undefined)
+      if (token.isLeft()) return token.asUnit()
       const id = `${env.now().toString(36)}_${++batches}`
       const batchId = `batch_${id}`
       const body = batchBody(
