@@ -33,7 +33,8 @@ Planning happens outside this repo. Each piece of work comes as a brief in `.bri
    `pnpm test`, `pnpm typecheck`, and `pnpm build` when the app changed) and stop.
 
 CI (`.github/workflows/ci.yml`) runs the same gate on every push to `main` and every pull request, on Node 22 and
-24: `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm build:setup`.
+24: `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm build` and `pnpm build:setup`. Its `CI passed` job is the check a pull
+request needs before it can merge.
 
 ## Invariants (don't break these)
 
