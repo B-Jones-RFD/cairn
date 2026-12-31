@@ -6,11 +6,10 @@ updates:
     # requests rather than weekly one by one.
     schedule:
       interval: monthly
-    # Leave new releases a day to settle, as the npm packages do, so no pull
-    # request asks for a version that was pulled soon after publishing.
-    # Own packages are exempt, as in minimumReleaseAgeExclude.
+    # Leave new releases a week to settle, so a bad or malicious one has time to
+    # be caught. Security updates are not delayed. Own packages are exempt.
     cooldown:
-      default-days: 1
+      default-days: 7
       exclude:
         - '@b-jones-rfd/*'
     groups:
@@ -34,3 +33,8 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ['*']
